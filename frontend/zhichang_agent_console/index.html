@@ -14,14 +14,13 @@
     <div class="brand">
       <span class="brand-mark">DX</span>
       <div>
-        <p>Campus / Street Micro-Scene Agent</p>
+        <p>校园空间智能中枢</p>
         <h1>丁香智场</h1>
       </div>
     </div>
     <nav class="nav-tabs" aria-label="console navigation">
-      <a href="/agent-console" class="nav-link" data-page="monitor">运行监测</a>
-      <a href="/agent-console/input-lab" class="nav-link" data-page="input-lab">输入测试</a>
-      <a href="/agent-console/output-lab" class="nav-link" data-page="output-lab">输出测试</a>
+      <a href="/agent-console" class="nav-link" data-page="home">首页</a>
+      <a href="/agent-console/monitor" class="nav-link" data-page="monitor">运行监测</a>
     </nav>
     <div class="top-actions">
       <span id="hubStatus" class="status-pill">checking</span>
@@ -30,6 +29,76 @@
       <button id="refreshButton" type="button">刷新</button>
     </div>
   </header>
+
+  <main id="homePage" class="page home-shell">
+    <section class="home-hero">
+      <div class="home-hero-copy">
+        <p>校园空间智能中枢</p>
+        <h2>丁香智场</h2>
+        <strong>感知校园 · 理解场景 · 协同行动</strong>
+        <div class="home-actions">
+          <button type="button" class="primary" data-navigate-page="monitor">进入运行监测</button>
+          <button type="button" data-scroll-target="homeCampusScenes">查看校园场景</button>
+        </div>
+      </div>
+      <div id="heroVisual" class="hero-visual">
+        <img id="heroImage" data-src="/agent-console/assets/hit-main-building.jpg" alt="哈工大主楼">
+        <span id="heroFallbackLabel" class="hero-fallback-label">哈工大主楼视觉位</span>
+        <small id="heroImageCredit">图片来源：hit.edu.cn，仅用于本地原型展示</small>
+        <div class="hero-status-grid">
+          <div><span>接入场景数</span><strong id="homeSiteCount">-</strong></div>
+          <div><span>高风险场景</span><strong id="homeHighRiskCount">-</strong></div>
+          <div><span>已生成命令</span><strong id="homeCommandCount">-</strong></div>
+          <div><span>ACK 成功率</span><strong id="homeAckRate">-</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="home-section">
+      <div class="home-section-head">
+        <p>能力模块</p>
+        <h3>校园空间协同能力</h3>
+      </div>
+      <div class="capability-grid">
+        <article><span>01</span><strong>多源感知</strong><p>视频、音频、温湿度、用电、消费、WiFi 人数等校园数据入口</p></article>
+        <article><span>02</span><strong>场景理解</strong><p>将多源数据转化为匿名场景语义与校园状态</p></article>
+        <article><span>03</span><strong>智能协同</strong><p>Agent 结合场景、历史反馈与规则生成行动策略</p></article>
+        <article><span>04</span><strong>行动闭环</strong><p>连接告示牌、广播、机器人、门禁、工单等设备与系统，并记录 ACK 反馈</p></article>
+      </div>
+    </section>
+
+    <section id="homeCampusScenes" class="home-section">
+      <div class="home-section-head">
+        <p>校园场景</p>
+        <h3>多场景运行地图</h3>
+      </div>
+      <div id="homeSceneCards" class="home-scene-grid"></div>
+    </section>
+
+    <section class="home-section">
+      <div class="home-section-head">
+        <p>空间智能闭环</p>
+        <h3>从感知到反馈</h3>
+      </div>
+      <div class="loop-rail">
+        <article><strong>多源数据</strong><span>视频、环境、能耗、消费、人数、设备状态</span></article>
+        <article><strong>场景语义</strong><span>匿名化、聚合化、结构化</span></article>
+        <article><strong>校园状态</strong><span>多场景 world state</span></article>
+        <article><strong>Agent 判断</strong><span>风险识别与策略选择</span></article>
+        <article><strong>行动指令</strong><span>设备、人员、系统协同</span></article>
+        <article><strong>ACK 反馈</strong><span>执行确认与异常回流</span></article>
+        <article><strong>学习评估</strong><span>减少重复提醒，提升响应质量</span></article>
+      </div>
+    </section>
+
+    <section class="home-section">
+      <div class="home-section-head">
+        <p>运行学习指数</p>
+        <h3>闭环质量摘要</h3>
+      </div>
+      <div id="homeLearningMetrics" class="learning-grid"></div>
+    </section>
+  </main>
 
   <main id="monitorPage" class="page campus-shell">
     <aside class="campus-sidebar">
@@ -91,8 +160,8 @@
     <section class="campus-main">
       <div class="campus-hero">
         <div>
-          <p>Campus / Street Micro-Scene Agent</p>
-          <h2>丁香智场 · 校园微场地实时建议中枢</h2>
+          <p>内部运行状态与调试面板</p>
+          <h2>运行监测</h2>
         </div>
         <span id="riskBadge" class="risk-badge risk-low">risk -</span>
       </div>
@@ -105,8 +174,9 @@
           </div>
           <span id="sensorUpdatedAt" class="mini-badge">waiting</span>
         </div>
-        <div class="frame-preview">
+        <div id="framePreview" class="frame-preview no-image">
           <img id="framePreviewImage" alt="latest micro-scene frame preview">
+          <span id="framePreviewFallback">暂无最新画面</span>
         </div>
         <div id="sensorFrameBody" class="frame-grid"></div>
       </section>

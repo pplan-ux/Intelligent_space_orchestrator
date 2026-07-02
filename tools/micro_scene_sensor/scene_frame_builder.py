@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 CST = timezone(timedelta(hours=8))
@@ -97,8 +97,17 @@ def build_scene_frame(
     space_id: str = SPACE_ID,
     site_name: str = SITE_NAME,
     scene_type: str = SCENE_TYPE,
+    runtime_hints: Optional[Dict[str, Any]] = None,
+    demo_frame_name: Optional[str] = None,
+    source_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Convert analysis into the current Hub's SceneSemanticFrame payload."""
+
+    runtime_hints = dict(runtime_hints or {})
+    if demo_frame_name:
+        runtime_hints.setdefault("demo_frame_name", demo_frame_name)
+    if source_profile:
+        runtime_hints.setdefault("source_profile", source_profile)
 
     detected = dict(analysis.get("detected_objects") or {})
     pedestrians = int(analysis.get("total_pedestrians") or detected.get("person") or 0)
@@ -131,6 +140,13 @@ def build_scene_frame(
     ]
     if bus_presence:
         semantic_tags.append("bus_present")
+    if runtime_hints.get("demo_playback"):
+        semantic_tags.append("demo_playback")
+    if (runtime_hints.get("source_profile") or source_profile) == "calgary_demo":
+        semantic_tags.append("calgary_demo")
+    agent_mode = str(runtime_hints.get("agent_mode") or "").strip()
+    if agent_mode:
+        semantic_tags.append(f"agent_mode:{agent_mode}")
 
     summary = (
         f"Micro-scene sensor observed {pedestrians} pedestrians and {vehicles} vehicles "
@@ -183,9 +199,12 @@ def build_scene_frame(
                 "source_image_path": analysis.get("image_path"),
                 "source_type": source_type,
                 "sensor_adapter": sensor_adapter,
+                "demo_frame_name": runtime_hints.get("demo_frame_name"),
+                "source_profile": runtime_hints.get("source_profile") or source_profile,
             }
         ],
         "semantic_tags": semantic_tags,
+        "runtime_hints": runtime_hints,
         "confidence": float((analysis.get("confidence_summary") or {}).get("average_confidence") or 0.62),
         "priority": {"low": 0.42, "medium": 0.68, "high": 0.86}.get(risk_level, 0.5),
     }

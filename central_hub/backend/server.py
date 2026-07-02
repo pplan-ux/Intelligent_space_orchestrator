@@ -21,7 +21,7 @@ import re
 import threading
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from typing import Dict, List, Optional, Any, Mapping
+from typing import Dict, List, Optional, Any, Mapping, Tuple
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from urllib.error import HTTPError, URLError
@@ -935,6 +935,7 @@ def update_world_state(frame: Dict[str, Any], context: Optional[Mapping[str, Any
         "priority": _bounded_float(frame.get("priority"), 0.5),
         "safety": frame.get("safety") or {},
         "signals": frame.get("semantics") or {},
+        "runtime_hints": frame.get("runtime_hints") or {},
         "entities": frame.get("entities") or [],
         "affordances": frame.get("affordances") or [],
         "terminal_refs": raw_refs,
@@ -952,6 +953,44 @@ def update_world_state(frame: Dict[str, Any], context: Optional[Mapping[str, Any
     }
     world_state_store[space_id] = world_state
     return world_state
+
+
+def should_skip_agent_from_runtime_hints(frame: Mapping[str, Any]) -> Tuple[bool, str]:
+    hints = frame.get("runtime_hints") or {}
+    if not isinstance(hints, Mapping):
+        return False, ""
+
+    mode = str(hints.get("agent_mode") or "").strip().lower()
+    if hints.get("skip_llm") is True:
+        reason = str(hints.get("skip_reason") or "").strip()
+        if reason:
+            return True, reason
+        return True, "demo_playback_observe_only" if hints.get("demo_playback") else "runtime_hint_skip_llm"
+    if mode == "observe_only":
+        return True, "demo_playback_observe_only" if hints.get("demo_playback") else "observe_only"
+
+    semantics = frame.get("semantics") or {}
+    safety = frame.get("safety") or {}
+    risk_level = str(safety.get("risk_level") or "low").lower()
+    conflict = str(semantics.get("crossing_conflict_risk") or "low").lower()
+    pedestrian_level = str(semantics.get("pedestrian_level") or "none").lower()
+    vehicle_level = str(semantics.get("vehicle_level") or "none").lower()
+    trigger_condition = (
+        risk_level in {"medium", "high"}
+        or conflict in {"medium", "high"}
+        or (pedestrian_level in {"medium", "high"} and vehicle_level in {"medium", "high"})
+    )
+    if mode == "trigger" and not trigger_condition:
+        return True, "trigger_condition_not_met"
+    if mode == "every_n":
+        try:
+            every_n = max(int(hints.get("agent_every_n") or 10), 1)
+            frame_number = int(hints.get("frame_number") or 0)
+        except (TypeError, ValueError):
+            return True, "invalid_every_n_runtime_hint"
+        if frame_number <= 0 or frame_number % every_n != 0:
+            return True, f"waiting_for_every_{every_n}_frame"
+    return False, ""
 
 
 def decide_agent_mode(frame: Mapping[str, Any], world_state: Mapping[str, Any], context: Mapping[str, Any]) -> Dict[str, Any]:
@@ -1356,6 +1395,7 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
         priority=priority,
     )
     frame_dict = asdict(frame)
+    frame_dict["runtime_hints"] = data.get("runtime_hints") or {}
     semantic_scene_store[space_id] = frame_dict
 
     run_id = f"run_{int(time.time()*1000)}"
@@ -1374,6 +1414,104 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
             "risk_level": (world_state.get("safety") or {}).get("risk_level"),
         },
     )
+    skip_agent, skip_reason = should_skip_agent_from_runtime_hints(frame_dict)
+    if skip_agent:
+        agent_mode = {
+            "schema_version": "zhichang_agent_mode.v1",
+            "mode": "observe_only",
+            "model_loop": "skip",
+            "thinking": "disabled",
+            "reason": skip_reason,
+            "runtime_hints": frame_dict.get("runtime_hints") or {},
+        }
+        context_window = {
+            "latest_scene_frame_id": ((context.get("latest_scene") or {}).get("frame_id")),
+            "world_state": world_state,
+            "agent_mode": agent_mode,
+            "event_block_layer": {
+                "enabled": EVENT_BLOCK_LAYER_ENABLED,
+                "latest_candidate": event_block,
+            },
+            "recent_run_count": len(context.get("recent_runs") or []),
+            "recent_command_count": len(context.get("recent_commands") or []),
+            "recent_robot_ack_count": len(context.get("recent_robot_acks") or []),
+            "recent_device_ack_count": len(context.get("recent_device_acks") or []),
+            "retrieved_memory": context.get("retrieved_memory") or [],
+            "memory_policy": context.get("memory_policy") or {},
+        }
+        planner_decision = {
+            "scenario_id": "observe_only",
+            "intent": "observe_only",
+            "commands": [],
+            "provider": {
+                "llm_status": "skipped",
+                "model": None,
+                "reason": skip_reason,
+            },
+        }
+        hermes_turn = {
+            "runtime_turn_id": run_id,
+            "frame_id": frame.frame_id,
+            "scenario_id": "observe_only",
+            "intent": "observe_only",
+            "llm_status": "skipped",
+            "model": None,
+            "status": "skipped",
+            "commands": [],
+            "reason": skip_reason,
+        }
+        agent_run = {
+            "run_id": run_id,
+            "frame_id": frame.frame_id,
+            "space_id": frame.space_id,
+            "status": "observed",
+            "trace": {
+                "scenario_id": "observe_only",
+                "intent": "observe_only",
+                "llm_status": "skipped",
+                "model": None,
+                "command_count": 0,
+            },
+            "hermes_turn": hermes_turn,
+            "context_window": context_window,
+            "world_state": world_state,
+            "agent_mode": agent_mode,
+            "event_block": event_block,
+            "planner": planner_decision.get("provider"),
+            "scenario_id": "observe_only",
+            "agent_skipped": True,
+            "skip_reason": skip_reason,
+            "arbiter": {"status": "skipped", "approved_count": 0, "suppressed_count": 0},
+            "suppressed_commands": [],
+        }
+        agent_run_store[run_id] = agent_run
+        context = get_agent_context(space_id)
+        context["last_run_id"] = run_id
+        context["recent_runs"] = (context.get("recent_runs", []) + [agent_run])[-10:]
+        result = {
+            "status": "observed",
+            "agent_skipped": True,
+            "reason": skip_reason,
+            "frame": frame_dict,
+            "agent_run": agent_run,
+            "planner_decision": planner_decision,
+            "hermes_turn": hermes_turn,
+            "world_state": world_state,
+            "agent_mode": agent_mode,
+            "event_block": event_block,
+            "command_count": 0,
+            "candidate_command_count": 0,
+            "commands": [],
+            "suppressed_commands": [],
+            "arbiter_decision": agent_run["arbiter"],
+            "dispatch_results": [],
+            "direct_ack_records": [],
+            "next_api": "GET /api/agent/world-state/demo_campus_gate_stop to confirm the observed frame",
+        }
+        event_stream.append({"type": "scene_semantic_ingest", "result": result, "time_ms": int(time.time() * 1000)})
+        broadcast("scene_semantic_update", result)
+        return result
+
     agent_mode = decide_agent_mode(frame_dict, world_state, context)
     context_window = {
         "latest_scene_frame_id": ((context.get("latest_scene") or {}).get("frame_id")),
@@ -3042,6 +3180,7 @@ FRONTEND_DIR = ROOT_DIR / "frontend"
 TALKING_SPACES_DIR = ROOT_DIR / "frontend"
 DECK_DIR = ROOT_DIR / "frontend_slides_deck"
 AGENT_CONSOLE_DIR = ROOT_DIR / "frontend" / "zhichang_agent_console"
+AGENT_CONSOLE_ASSETS_DIR = AGENT_CONSOLE_DIR / "assets"
 
 @app.route("/")
 def index():
@@ -3055,6 +3194,18 @@ def serve_deck():
 @app.route("/console")
 def serve_agent_console():
     return send_from_directory(str(AGENT_CONSOLE_DIR), "index.html")
+
+@app.route("/agent-console/assets/<path:filename>")
+@app.route("/console/assets/<path:filename>")
+def serve_agent_console_asset_file(filename: str):
+    asset_path = (AGENT_CONSOLE_ASSETS_DIR / filename).resolve()
+    try:
+        asset_path.relative_to(AGENT_CONSOLE_ASSETS_DIR.resolve())
+    except ValueError:
+        return jsonify({"error": "invalid asset path"}), 400
+    if not asset_path.is_file():
+        return jsonify({"error": "asset not found"}), 404
+    return send_from_directory(str(AGENT_CONSOLE_ASSETS_DIR), filename)
 
 @app.route("/agent-console/<path:path>")
 @app.route("/console/<path:path>")

@@ -10,9 +10,9 @@
 -> Hub world state
 ```
 
-当前实现只新增 sensor 侧代码，不修改 Hub、Agent planner、Hermes runtime 或前端。
-
 第二阶段加入 `--profile` 测试模式，用于稳定构造空场、仅车辆、高人车冲突等 synthetic semantic frame，便于验证 Hub 是否生成虚拟 DeviceCommand。
+
+演示增强加入 `calgary-demo` 双帧播放模式：传感器会从 Calgary Traffic Cameras API 下载两张不同摄像头图片到 `tools/micro_scene_sensor/cache/demo_frames/`，循环切换并更新 Hub world state。该模式默认 `agent_mode=observe_only`，只做感知展示，不会每帧触发 LLM/API。
 
 ## Once vs Loop
 
@@ -58,6 +58,12 @@ Calgary Traffic Cameras：
 python -m tools.micro_scene_sensor.run_sensor_once --source calgary --hub http://127.0.0.1:8798
 ```
 
+Calgary 双帧演示首帧：
+
+```bash
+python -m tools.micro_scene_sensor.run_sensor_once --source calgary-demo --hub http://127.0.0.1:8798
+```
+
 本机 webcam：
 
 ```bash
@@ -83,6 +89,20 @@ Calgary 循环：
 ```bash
 python -m tools.micro_scene_sensor.run_sensor_loop --source calgary --interval 10 --hub http://127.0.0.1:8798
 ```
+
+Calgary 双帧演示循环，默认 3 秒切换一次并跳过 LLM：
+
+```bash
+python -m tools.micro_scene_sensor.run_sensor_loop --source calgary-demo --hub http://127.0.0.1:8798
+```
+
+如需低频触发 Agent，可改用 every_n：
+
+```bash
+python -m tools.micro_scene_sensor.run_sensor_loop --source calgary-demo --agent-mode every_n --agent-every-n 10 --hub http://127.0.0.1:8798
+```
+
+`--agent-mode always` 会每帧允许 Agent/LLM 调用，程序会打印 API credits 提醒。演示场景建议优先使用默认 `observe_only` 或 `every_n`。
 
 按 `Ctrl+C` 可优雅退出。
 

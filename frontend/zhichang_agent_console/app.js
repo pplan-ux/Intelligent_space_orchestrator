@@ -178,17 +178,20 @@ function buildFrame(name) {
 function routeToPage(pathname = window.location.pathname) {
   if (pathname.endsWith("/input-lab")) return "input-lab";
   if (pathname.endsWith("/output-lab")) return "output-lab";
+  if (pathname.endsWith("/monitor")) return "monitor";
+  if (pathname.endsWith("/home")) return "home";
+  if (pathname === "/agent-console" || pathname === "/console" || pathname === "/agent-console/" || pathname === "/console/") return "home";
   return "monitor";
 }
 
 function setPage(page, push = false) {
   state.page = page;
   $$(".page").forEach((pageNode) => pageNode.classList.remove("active"));
-  const node = page === "input-lab" ? $("#inputLabPage") : page === "output-lab" ? $("#outputLabPage") : $("#monitorPage");
+  const node = page === "home" ? $("#homePage") : page === "input-lab" ? $("#inputLabPage") : page === "output-lab" ? $("#outputLabPage") : $("#monitorPage");
   node?.classList.add("active");
   $$(".nav-link").forEach((link) => link.classList.toggle("active", link.dataset.page === page));
   if (push) {
-    const nextPath = page === "input-lab" ? "/agent-console/input-lab" : page === "output-lab" ? "/agent-console/output-lab" : "/agent-console";
+    const nextPath = page === "home" ? "/agent-console" : page === "input-lab" ? "/agent-console/input-lab" : page === "output-lab" ? "/agent-console/output-lab" : "/agent-console/monitor";
     window.history.pushState({ page }, "", nextPath);
   }
 }
@@ -1177,6 +1180,7 @@ async function refreshAll() {
     renderCampusSites();
     renderArbiterStatus();
     renderLearningScorecard();
+    renderHomepage();
     renderTrajectory();
     renderInspector();
     if (state.page === "output") {
@@ -1287,6 +1291,71 @@ function renderMetric(label, value, extraClass = "") {
   `;
 }
 
+function sourceLabelFor(sourceType) {
+  const source = String(sourceType || "").toLowerCase();
+  if (source.includes("calgary_demo")) return "Calgary Demo Sequence";
+  if (source.includes("calgary")) return "Calgary Traffic Camera";
+  if (source.includes("sample")) return "Sample";
+  if (source.includes("webcam")) return "Webcam";
+  return sourceType || "-";
+}
+
+function llmStatusForWorldState(worldState) {
+  const hints = worldState?.runtime_hints || {};
+  if (hints.skip_llm === true) return "已跳过";
+  if (hints.agent_mode === "always") return "已触发";
+  if (hints.agent_mode === "trigger" && ["medium", "high"].includes(String(worldState?.safety?.risk_level || "").toLowerCase())) {
+    return "已触发";
+  }
+  return "等待";
+}
+
+function updateFramePreview(worldState) {
+  const image = $("#framePreviewImage");
+  const preview = $("#framePreview");
+  const fallback = $("#framePreviewFallback");
+  if (!image || !preview) return;
+
+  if (!worldState) {
+    image.removeAttribute("src");
+    preview.classList.add("no-image");
+    preview.classList.remove("has-image");
+    if (fallback) fallback.textContent = "暂无最新画面";
+    return;
+  }
+
+  image.onload = () => {
+    preview.classList.add("has-image");
+    preview.classList.remove("no-image");
+  };
+  image.onerror = () => {
+    image.removeAttribute("src");
+    preview.classList.add("no-image");
+    preview.classList.remove("has-image");
+    if (fallback) fallback.textContent = "画面暂不可用";
+  };
+  const spaceId = encodeURIComponent(worldState.space_id || ACTIVE_CAMPUS_SPACE_ID);
+  image.src = `/api/micro-scene/frame/${spaceId}?t=${Date.now()}`;
+}
+
+function initHeroImage() {
+  const heroImage = $("#heroImage");
+  const heroVisual = $("#heroVisual");
+  if (!heroImage || !heroVisual) return;
+
+  heroImage.onload = () => {
+    heroVisual.classList.add("has-image");
+    heroVisual.classList.remove("no-image");
+  };
+  heroImage.onerror = () => {
+    heroVisual.classList.add("no-image");
+    heroVisual.classList.remove("has-image");
+  };
+  const source = heroImage.dataset.src || heroImage.getAttribute("src");
+  if (source) heroImage.src = `${source}${source.includes("?") ? "&" : "?"}t=${Date.now()}`;
+  if (heroImage.complete && heroImage.naturalWidth > 0) heroImage.onload();
+}
+
 function renderCampusSites() {
   const container = $("#campusSceneList");
   if (!container) return;
@@ -1336,14 +1405,91 @@ function renderLearningScorecard() {
   `;
 }
 
+function siteStatusLabel(status) {
+  return status === "active" ? "运行中" : "接入中";
+}
+
+function formatRate(value) {
+  const number = Number(value || 0);
+  return `${Math.round(number * 100)}%`;
+}
+
+function renderHomepage() {
+  renderHomeStats();
+  renderHomeSceneCards();
+  renderHomeLearningMetrics();
+}
+
+function renderHomeStats() {
+  const sites = state.campusSites || [];
+  const metrics = state.learningScorecard?.metrics || {};
+  const derived = state.learningScorecard?.derived || {};
+  const highRiskCount = sites.filter((site) => site.risk_level === "high").length;
+  const setText = (selector, value) => {
+    const node = $(selector);
+    if (node) node.textContent = value;
+  };
+  setText("#homeSiteCount", sites.length || "-");
+  setText("#homeHighRiskCount", highRiskCount);
+  setText("#homeCommandCount", metrics.commands_generated ?? 0);
+  setText("#homeAckRate", formatRate(derived.ack_success_rate));
+}
+
+function renderHomeSceneCards() {
+  const container = $("#homeSceneCards");
+  if (!container) return;
+  const sites = state.campusSites || [];
+  if (!sites.length) {
+    container.innerHTML = `<div class="empty compact">等待校园场景配置</div>`;
+    return;
+  }
+  container.innerHTML = sites.map((site) => `
+    <article class="home-scene-card ${riskClass(site.risk_level)}">
+      <div class="home-scene-top">
+        <strong>${escapeHtml(site.site_name || site.space_id)}</strong>
+        <span>${escapeHtml(siteStatusLabel(site.status))}</span>
+      </div>
+      <small>${escapeHtml(site.space_id || "-")}</small>
+      <dl>
+        <div><dt>风险</dt><dd>${escapeHtml(site.risk_level || "unknown")}</dd></div>
+        <div><dt>更新</dt><dd>${escapeHtml(timeOnly(site.updated_at) || "-")}</dd></div>
+        <div><dt>命令</dt><dd>${escapeHtml(site.recent_command_count ?? 0)}</dd></div>
+        <div><dt>场景</dt><dd>${escapeHtml(site.active_scene_id || "-")}</dd></div>
+      </dl>
+      <p>${escapeHtml(site.semantic_focus || "")}</p>
+    </article>
+  `).join("");
+}
+
+function renderHomeLearningMetrics() {
+  const container = $("#homeLearningMetrics");
+  if (!container) return;
+  const metrics = state.learningScorecard?.metrics || {};
+  const derived = state.learningScorecard?.derived || {};
+  const items = [
+    ["累计语义帧", metrics.total_frames ?? 0],
+    ["高风险帧", metrics.high_risk_frames ?? 0],
+    ["命令生成数", metrics.commands_generated ?? 0],
+    ["仲裁通过数", metrics.commands_approved ?? 0],
+    ["仲裁抑制数", metrics.commands_suppressed ?? 0],
+    ["ACK 成功率", formatRate(derived.ack_success_rate)],
+    ["未匹配 ACK", metrics.acks_unmatched ?? 0],
+  ];
+  container.innerHTML = items.map(([label, value]) => `
+    <article>
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value)}</strong>
+    </article>
+  `).join("");
+}
+
 function renderWorldState() {
   const worldState = latestWorldState();
   if (!worldState) {
     $("#worldStateTitle").textContent = "等待场景状态";
     $("#worldStateBody").innerHTML = `<div class="empty compact">等待 demo_campus_gate_stop 语义帧</div>`;
     $("#sensorFrameBody").innerHTML = `<div class="empty compact">暂无传感器帧</div>`;
-    const image = $("#framePreviewImage");
-    if (image) image.removeAttribute("src");
+    updateFramePreview(null);
     $("#riskBadge").textContent = "risk -";
     $("#riskBadge").className = "risk-badge risk-low";
     renderVirtualCommands();
@@ -1352,18 +1498,30 @@ function renderWorldState() {
   }
   const signals = worldState.signals || {};
   const safety = worldState.safety || {};
+  const runtimeHints = worldState.runtime_hints || {};
   const rawRef = last(worldState.terminal_refs || []) || {};
   const risk = safety.risk_level || "low";
   $("#worldStateTitle").textContent = worldState.active_scene_id || "observe_only";
   $("#worldStateConfidence").textContent = `confidence ${worldState.confidence ?? "-"}`;
   $("#sensorUpdatedAt").textContent = timeOnly(worldState.updated_at) || "updated";
-  const image = $("#framePreviewImage");
-  if (image) image.src = `/api/micro-scene/frame/${encodeURIComponent(worldState.space_id || ACTIVE_CAMPUS_SPACE_ID)}?t=${encodeURIComponent(worldState.latest_frame_id || Date.now())}`;
+  updateFramePreview(worldState);
   $("#riskBadge").textContent = `risk ${risk}`;
   $("#riskBadge").className = `risk-badge ${riskClass(risk)}`;
+  const demoFrameName = runtimeHints.demo_frame_name || rawRef.demo_frame_name || (String(rawRef.source_type || "").includes("sample") ? "sample" : "latest");
+  const agentMode = runtimeHints.agent_mode || "-";
+  const sourceLabel = sourceLabelFor(rawRef.source_type);
+  const llmStatus = llmStatusForWorldState(worldState);
+  const demoBadge = rawRef.source_type === "calgary_demo_camera_sequence"
+    ? `<div class="sensor-badge-row wide"><span>Calgary 双帧演示</span><strong>${runtimeHints.skip_llm ? "Agent 已跳过，省 API 模式" : "Agent 可触发"}</strong></div>`
+    : "";
   $("#sensorFrameBody").innerHTML = `
+    ${demoBadge}
     ${renderMetric("space_id", worldState.space_id || ACTIVE_CAMPUS_SPACE_ID)}
     ${renderMetric("active_scene_id", worldState.active_scene_id || "-")}
+    ${renderMetric("数据源", sourceLabel)}
+    ${renderMetric("当前帧", demoFrameName)}
+    ${renderMetric("Agent 模式", agentMode)}
+    ${renderMetric("LLM 调用状态", llmStatus)}
     ${renderMetric("source_type", rawRef.source_type || "-")}
     ${renderMetric("source_image_path", rawRef.source_image_path || "-", "wide")}
     ${renderMetric("updated_at", worldState.updated_at || "-", "wide")}
@@ -1376,6 +1534,7 @@ function renderWorldState() {
     ${renderMetric("crossing_conflict_risk", signals.crossing_conflict_risk || "-", riskClass(signals.crossing_conflict_risk))}
     ${renderMetric("risk_level", risk, riskClass(risk))}
     ${renderMetric("confidence", worldState.confidence ?? "-")}
+    ${renderMetric("skip_llm", runtimeHints.skip_llm === true ? "true" : "false")}
     ${renderMetric("detected_objects", JSON.stringify(signals.detected_objects || {}), "wide")}
   `;
   renderVirtualCommands();
@@ -1539,6 +1698,18 @@ function bindEvents() {
       refreshAll();
     });
   });
+  $$("[data-navigate-page]").forEach((button) => {
+    button.addEventListener("click", () => {
+      setPage(button.dataset.navigatePage, true);
+      refreshAll();
+    });
+  });
+  $$("[data-scroll-target]").forEach((button) => {
+    button.addEventListener("click", () => {
+      document.getElementById(button.dataset.scrollTarget)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  initHeroImage();
   window.addEventListener("popstate", () => setPage(routeToPage(), false));
   $$(".preset").forEach((button) => {
     button.addEventListener("click", () => setActiveFrame(button.dataset.frame));
