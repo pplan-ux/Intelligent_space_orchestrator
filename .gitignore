@@ -38,3 +38,6 @@ Thumbs.db
 .idea/
 .trae/
 .claude/
+yolov8n.pt
+*.pt
+tools/micro_scene_sensor/cache/

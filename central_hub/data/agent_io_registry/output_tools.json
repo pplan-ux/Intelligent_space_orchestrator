@@ -6,7 +6,8 @@
     { "id": "unitree_sequence", "label": "语数 G1 完整动作链" },
     { "id": "spray", "label": "喷雾网关" },
     { "id": "speaker", "label": "音响网关" },
-    { "id": "projection", "label": "投影网关" }
+    { "id": "projection", "label": "投影网关" },
+    { "id": "virtual_micro_scene", "label": "虚拟微场景设备" }
   ],
   "actions": [
     {
@@ -276,6 +277,86 @@
         "type": "projection.stop",
         "params": { "task_id": "manual_projection_stop", "op": "stop" }
       }
+    },
+    {
+      "id": "virtual_display_board_show_message",
+      "category": "virtual_micro_scene",
+      "label": "虚拟告示牌提示",
+      "description": "模拟校园门口或站台电子告示牌显示微场景通行提示。",
+      "target_id": "virtual_display_board",
+      "target_type": "virtual_display",
+      "space_id": "demo_campus_gate_stop",
+      "scenario_id": "micro_scene_campus_gate_transit_stop",
+      "command": {
+        "type": "show_message",
+        "params": {
+          "task_id": "manual_micro_scene_display",
+          "message": "请注意来往车辆，有序通行。",
+          "reason": "人工触发的微场景虚拟告示牌测试。",
+          "priority": "medium",
+          "source_frame_id": "manual"
+        }
+      }
+    },
+    {
+      "id": "virtual_voice_broadcast_say",
+      "category": "virtual_micro_scene",
+      "label": "虚拟语音播报",
+      "description": "模拟校园广播或公交候车点语音提醒。",
+      "target_id": "virtual_voice_broadcast",
+      "target_type": "virtual_speaker",
+      "space_id": "demo_campus_gate_stop",
+      "scenario_id": "micro_scene_campus_gate_transit_stop",
+      "command": {
+        "type": "say",
+        "params": {
+          "task_id": "manual_micro_scene_voice",
+          "message": "请在候车区内有序等候，避免进入机动车道。",
+          "reason": "人工触发的微场景虚拟语音测试。",
+          "priority": "high",
+          "source_frame_id": "manual"
+        }
+      }
+    },
+    {
+      "id": "virtual_operator_notice_notify",
+      "category": "virtual_micro_scene",
+      "label": "虚拟运营通知",
+      "description": "模拟通知保安、后勤或运营人员关注微场景风险。",
+      "target_id": "virtual_operator_notice",
+      "target_type": "virtual_operator",
+      "space_id": "demo_campus_gate_stop",
+      "scenario_id": "micro_scene_campus_gate_transit_stop",
+      "command": {
+        "type": "notify",
+        "params": {
+          "task_id": "manual_micro_scene_operator",
+          "message": "建议关注校园门口候车点，人车冲突风险升高。",
+          "reason": "人工触发的微场景虚拟运营通知测试。",
+          "priority": "high",
+          "source_frame_id": "manual"
+        }
+      }
+    },
+    {
+      "id": "virtual_event_logger_log_event",
+      "category": "virtual_micro_scene",
+      "label": "虚拟事件记录",
+      "description": "记录微场景事件，便于后续复盘。",
+      "target_id": "virtual_event_logger",
+      "target_type": "virtual_logger",
+      "space_id": "demo_campus_gate_stop",
+      "scenario_id": "micro_scene_campus_gate_transit_stop",
+      "command": {
+        "type": "log_event",
+        "params": {
+          "task_id": "manual_micro_scene_log",
+          "message": "校园门口候车点出现微场景秩序风险事件。",
+          "reason": "人工触发的微场景虚拟事件记录测试。",
+          "priority": "medium",
+          "source_frame_id": "manual"
+        }
+      }
     }
   ],
   "presets": [
@@ -293,6 +374,11 @@
       "id": "g1_sdk_basic_chain",
       "label": "G1 SDK 基础测试链",
       "action_ids": ["g1_safety_check", "g1_speak_notice", "g1_move_probe", "g1_report_ready"]
+    },
+    {
+      "id": "micro_scene_virtual_high_risk_chain",
+      "label": "微场景高风险虚拟联动链",
+      "action_ids": ["virtual_display_board_show_message", "virtual_voice_broadcast_say", "virtual_operator_notice_notify", "virtual_event_logger_log_event"]
     }
   ]
 }

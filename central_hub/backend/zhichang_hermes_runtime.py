@@ -27,6 +27,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 from agent_planner import LLMConfig, _candidate_env_files, _read_env_values, load_llm_configs
+from scene_command_policy import (
+    MICRO_SCENE_ID,
+    micro_scene_risk_level,
+    should_plan_micro_scene,
+    validate_planned_commands,
+)
 
 
 CST = timezone(timedelta(hours=8))
@@ -72,6 +78,34 @@ ZHICHANG_SKILLS = [
         "description": "Issue a safe, staged Unitree G1 dry-run action sequence.",
         "required_params": ["scene_id", "speech_cn", "safety", "sdk_sequence"],
     },
+    {
+        "id": "virtual_display_board_show_message",
+        "name": "show_message",
+        "target_type": "virtual_display",
+        "description": "Simulate a campus/street electronic display board message.",
+        "required_params": ["message", "reason", "priority", "source_frame_id"],
+    },
+    {
+        "id": "virtual_voice_broadcast_say",
+        "name": "say",
+        "target_type": "virtual_speaker",
+        "description": "Simulate a campus broadcast or transit-stop voice notice.",
+        "required_params": ["message", "reason", "priority", "source_frame_id"],
+    },
+    {
+        "id": "virtual_operator_notice_notify",
+        "name": "notify",
+        "target_type": "virtual_operator",
+        "description": "Simulate notifying security, logistics, or operations staff.",
+        "required_params": ["message", "reason", "priority", "source_frame_id"],
+    },
+    {
+        "id": "virtual_event_logger_log_event",
+        "name": "log_event",
+        "target_type": "virtual_logger",
+        "description": "Record a micro-scene event for later review.",
+        "required_params": ["message", "reason", "priority", "source_frame_id"],
+    },
 ]
 
 
@@ -80,6 +114,10 @@ DEFAULT_TARGET_IDS = {
     "spray_gateway": "spray_gateway",
     "speaker_gateway": "speaker_gateway",
     "projection_gateway": "projection_gateway",
+    "virtual_display": "virtual_display_board",
+    "virtual_speaker": "virtual_voice_broadcast",
+    "virtual_operator": "virtual_operator_notice",
+    "virtual_logger": "virtual_event_logger",
 }
 
 
@@ -149,8 +187,13 @@ def _normalize_device_command(command: Mapping[str, Any]) -> Optional[Dict[str, 
     }
 
 
-def _normalize_device_commands(commands: Any) -> List[Dict[str, Any]]:
+def _normalize_device_commands(commands: Any, scenario_id: str = "unknown", source_frame_id: Optional[str] = None) -> List[Dict[str, Any]]:
     if not isinstance(commands, list):
+        return []
+    valid, _errors = validate_planned_commands(commands, scenario_id=scenario_id, source_frame_id=source_frame_id)
+    if valid:
+        return valid
+    if scenario_id == MICRO_SCENE_ID:
         return []
     normalized = []
     for command in commands:
@@ -182,6 +225,8 @@ def _detect_policy(frame: Mapping[str, Any]) -> str:
     ).lower()
     if any(token in haystack for token in ["feedback", "confirmed", "balanced", "mood_neutral", "mood_bright"]):
         return "observe_only"
+    if should_plan_micro_scene(frame):
+        return MICRO_SCENE_ID
     if any(token in haystack for token in ["music", "sound", "cocktail", "loud", "lively"]):
         return "music_cocktail_loop"
     if any(token in haystack for token in ["hot", "heat", "cooling", "spray", "ice_water", "human_hot"]):
@@ -224,7 +269,7 @@ def _tool_retrieve_context(args: Dict[str, Any], **_: Any) -> str:
 def _tool_select_scene_policy(args: Dict[str, Any], **_: Any) -> str:
     frame = args.get("frame") or {}
     scenario_id = args.get("scenario_id") or _detect_policy(frame)
-    allowed = ["heat_cooling_loop", "music_cocktail_loop", "observe_only", "feedback_recovery"]
+    allowed = ["heat_cooling_loop", "music_cocktail_loop", MICRO_SCENE_ID, "observe_only", "feedback_recovery"]
     if scenario_id not in allowed:
         scenario_id = "observe_only"
     return _ok(
@@ -232,7 +277,7 @@ def _tool_select_scene_policy(args: Dict[str, Any], **_: Any) -> str:
             "scenario_id": scenario_id,
             "mode": "linear_physical_loop",
             "branching": False,
-            "allowed_scenarios": allowed[:2],
+            "allowed_scenarios": allowed[:3],
             "reason": "selected from scene semantic tags, safety state, and recent feedback",
         },
         stage="policy",
@@ -243,6 +288,9 @@ def _tool_plan_device_commands(args: Dict[str, Any], **_: Any) -> str:
     scenario_id = args.get("scenario_id") or "observe_only"
     space_id = args.get("space_id") or "unknown"
     task_id = args.get("task_id") or f"{scenario_id}_{int(time.time() * 1000)}"
+    source_frame_id = args.get("source_frame_id") or ""
+    reason = args.get("reason") or "micro-scene risk gate selected virtual attention commands"
+    risk_level = str(args.get("risk_level") or "medium").lower()
     if scenario_id == "heat_cooling_loop":
         commands = [
             {
@@ -346,6 +394,19 @@ def _tool_plan_device_commands(args: Dict[str, Any], **_: Any) -> str:
                 "timeout_ms": 15000,
             },
         ]
+    elif scenario_id == MICRO_SCENE_ID:
+        if risk_level == "high":
+            commands = [
+                _virtual_command("virtual_display_board", "virtual_display", "show_message", "前方人车混行，请减速慢行，注意行人。", reason, "high", source_frame_id, task_id),
+                _virtual_command("virtual_voice_broadcast", "virtual_speaker", "say", "请在候车区内有序等候，避免进入机动车道。", reason, "high", source_frame_id, task_id),
+                _virtual_command("virtual_operator_notice", "virtual_operator", "notify", "建议关注校园门口候车点，人车冲突风险升高。", reason, "high", source_frame_id, task_id),
+                _virtual_command("virtual_event_logger", "virtual_logger", "log_event", "校园门口候车点出现高风险人车混行/候车压力事件。", reason, "high", source_frame_id, task_id),
+            ]
+        else:
+            commands = [
+                _virtual_command("virtual_display_board", "virtual_display", "show_message", "请注意来往车辆，有序通行。", reason, "medium", source_frame_id, task_id),
+                _virtual_command("virtual_event_logger", "virtual_logger", "log_event", "校园门口候车点出现中等微场景秩序风险。", reason, "medium", source_frame_id, task_id),
+            ]
     else:
         commands = []
     return _ok(
@@ -388,6 +449,34 @@ def _tool_record_physical_feedback(args: Dict[str, Any], **_: Any) -> str:
     )
 
 
+def _virtual_command(
+    target_id: str,
+    target_type: str,
+    command_type: str,
+    message: str,
+    reason: str,
+    priority: str,
+    source_frame_id: str,
+    task_id: str,
+) -> Dict[str, Any]:
+    return {
+        "target_id": target_id,
+        "target_type": target_type,
+        "command": {
+            "type": command_type,
+            "params": {
+                "task_id": task_id,
+                "message": message,
+                "reason": reason,
+                "priority": priority,
+                "source_frame_id": source_frame_id,
+            },
+        },
+        "ack_required": True,
+        "timeout_ms": 15000,
+    }
+
+
 def tool_schemas() -> Dict[str, Dict[str, Any]]:
     return {
         "zhichang_observe_scene": {
@@ -408,14 +497,14 @@ def tool_schemas() -> Dict[str, Dict[str, Any]]:
                 "required": ["context"],
             },
         },
-        "zhichang_select_scene_policy": {
+            "zhichang_select_scene_policy": {
             "name": "zhichang_select_scene_policy",
             "description": "Select one linear physical-world policy for the current scene without route branching.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "frame": {"type": "object"},
-                    "scenario_id": {"type": "string", "enum": ["heat_cooling_loop", "music_cocktail_loop", "observe_only", "feedback_recovery"]},
+                    "scenario_id": {"type": "string", "enum": ["heat_cooling_loop", "music_cocktail_loop", MICRO_SCENE_ID, "observe_only", "feedback_recovery"]},
                 },
                 "required": ["frame"],
             },
@@ -429,6 +518,9 @@ def tool_schemas() -> Dict[str, Dict[str, Any]]:
                     "scenario_id": {"type": "string"},
                     "space_id": {"type": "string"},
                     "task_id": {"type": "string"},
+                    "risk_level": {"type": "string", "enum": ["low", "medium", "high"]},
+                    "reason": {"type": "string"},
+                    "source_frame_id": {"type": "string"},
                 },
                 "required": ["scenario_id", "space_id"],
             },
@@ -670,7 +762,11 @@ class ZhichangHermesRuntime:
             llm_attempt = self._attempt_hermes_llm(turn, frame, context, policy_output)
         turn["llm_attempt"] = llm_attempt
         if llm_attempt.get("status") == "ok":
-            planner_decision = self._decision_from_llm(llm_attempt.get("final_response") or "", llm_attempt.get("tool_outputs") or [])
+            planner_decision = self._decision_from_llm(
+                llm_attempt.get("final_response") or "",
+                llm_attempt.get("tool_outputs") or [],
+                frame,
+            )
 
         if not planner_decision:
             planner_decision = self._fallback_decision(planner, frame, context)
@@ -684,6 +780,9 @@ class ZhichangHermesRuntime:
             "scenario_id": planner_decision.get("scenario_id"),
             "space_id": frame.get("space_id"),
             "task_id": self._task_id_from_decision(planner_decision),
+            "risk_level": micro_scene_risk_level(frame) if planner_decision.get("scenario_id") == MICRO_SCENE_ID else None,
+            "reason": (frame.get("safety") or {}).get("reason") if isinstance(frame.get("safety"), Mapping) else None,
+            "source_frame_id": frame.get("frame_id"),
         }
         plan_tool_output = self._dispatch_tool(turn, "zhichang_plan_device_commands", plan_args, chain="execution")
         self._add_step(
@@ -1119,10 +1218,20 @@ class ZhichangHermesRuntime:
             "final_response": final_response,
         }
 
-    def _decision_from_llm(self, final_response: str, tool_outputs: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def _decision_from_llm(
+        self,
+        final_response: str,
+        tool_outputs: List[Dict[str, Any]],
+        frame: Mapping[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        source_frame_id = str(frame.get("frame_id") or "")
         parsed = _extract_json_object(final_response)
         if parsed and isinstance(parsed.get("commands"), list):
-            parsed["commands"] = _normalize_device_commands(parsed.get("commands"))
+            scenario_id = str(parsed.get("scenario_id") or "unknown")
+            raw_commands = parsed.get("commands") or []
+            parsed["commands"] = _normalize_device_commands(raw_commands, scenario_id, source_frame_id)
+            if scenario_id == MICRO_SCENE_ID and raw_commands and not parsed["commands"]:
+                return None
             parsed.setdefault("source", "hermes-llm")
             return parsed
         for output in reversed(tool_outputs):
@@ -1133,6 +1242,9 @@ class ZhichangHermesRuntime:
             commands = body.get("command_blueprints")
             if isinstance(commands, list):
                 scenario_id = body.get("scenario_id") or "unknown"
+                normalized_commands = _normalize_device_commands(commands, str(scenario_id), source_frame_id)
+                if scenario_id == MICRO_SCENE_ID and not normalized_commands:
+                    return None
                 return {
                     "source": "hermes-tool-plan",
                     "scenario_id": scenario_id,
@@ -1141,7 +1253,7 @@ class ZhichangHermesRuntime:
                     "confidence": 0.72,
                     "priority": 0.6,
                     "public_reasoning_trace": [],
-                    "commands": _normalize_device_commands(commands),
+                    "commands": normalized_commands,
                 }
         return None
 
@@ -1184,10 +1296,15 @@ class ZhichangHermesRuntime:
     def _system_prompt(self, agent_mode: Optional[Mapping[str, Any]] = None) -> str:
         agent_mode = agent_mode or {}
         return (
-            "You are the Zhichang Tongyu Central Agent. "
+            "You are the Zhichang Tongyu Central Agent and the Dingxiang Zhichang Campus / Street Micro-Scene Agent. "
             "You receive continuous physical-world semantic frames and must use only the registered zhichang tools. "
+            "For campus gates, transit stops, and street-corner micro-scenes, reason only from SceneSemanticFrame and world_state. "
+            "Never identify or infer personal identity. "
             "Do not branch route choices. Select one linear policy, plan standard DeviceCommand envelopes, and wait for ACK feedback. "
-            "Active demo scenes are only heat_cooling_loop and music_cocktail_loop; otherwise observe_only. "
+            f"Active scenes are heat_cooling_loop, music_cocktail_loop, {MICRO_SCENE_ID}; otherwise observe_only. "
+            "For micro-scenes, low risk means observe/log only; medium/high risk may output virtual display, voice, operator notice, or event logger commands. "
+            "Avoid overclaiming: a single frame cannot prove a long-term safety issue, and no pedestrians means no high-risk command. "
+            "Every micro-scene command must include reason, priority, and source_frame_id in command.params. "
             f"Current runtime mode is {agent_mode.get('mode') or 'fast_planner'}; thinking is {((agent_mode.get('thinking') or {}).get('type') or 'disabled')}. "
             "Return a compact JSON object with keys: scenario_id, situation, intent, confidence, priority, public_reasoning_trace, commands. "
             "Every command must be canonical: {target_id,target_type,command:{type,params},routing?,ack_required?,timeout_ms?}; never put type/params only at the top level. "
@@ -1211,6 +1328,24 @@ class ZhichangHermesRuntime:
                 "agent_mode": agent_mode,
                 "policy_hint": policy_output,
                 "known_skills": ZHICHANG_SKILLS,
+                "micro_scene_policy": {
+                    "scenario_id": MICRO_SCENE_ID,
+                    "scope": "campus gate, transit stop, and street-corner video semantics",
+                    "privacy": "aggregate only; no personal identity recognition",
+                    "risk_rules": [
+                        "low risk: observe or log only",
+                        "medium risk: display message and event log",
+                        "high risk with pedestrians present: display message, voice broadcast, operator notice, and event log",
+                        "single-frame evidence must be phrased as a current observation, not a long-term conclusion",
+                    ],
+                    "allowed_virtual_targets": [
+                        "virtual_display_board/show_message",
+                        "virtual_voice_broadcast/say",
+                        "virtual_operator_notice/notify",
+                        "virtual_event_logger/log_event",
+                    ],
+                    "required_params": ["message", "reason", "priority", "source_frame_id"],
+                },
                 "required_five_step_loop": [
                     "observe physical semantic input",
                     "retrieve short and long memory",

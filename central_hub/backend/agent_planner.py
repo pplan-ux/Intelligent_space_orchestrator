@@ -20,22 +20,17 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request as UrlRequest
 from urllib.request import urlopen
 
+from scene_command_policy import (
+    ALLOWED_COMMAND_TYPES,
+    ALLOWED_TARGET_TYPES,
+    MICRO_SCENE_ID,
+    MICRO_SCENE_TRIGGER_TAGS,
+    micro_scene_risk_level,
+    should_plan_micro_scene,
+    validate_planned_commands,
+)
 
 CST = timezone(timedelta(hours=8))
-
-ALLOWED_COMMAND_TYPES = {
-    "g1.unitree_sdk_sequence",
-    "spray.scene",
-    "spray.stop",
-    "speaker.play",
-    "speaker.stop",
-    "speaker.speak",
-    "projection.play",
-    "projection.stop",
-    "projection.show_scene",
-}
-
-ALLOWED_TARGET_TYPES = {"robot", "spray_gateway", "speaker_gateway", "projection_gateway"}
 
 SCENARIO_DEFINITIONS: List[Dict[str, Any]] = [
     {
@@ -51,6 +46,13 @@ SCENARIO_DEFINITIONS: List[Dict[str, Any]] = [
         "intent": "music_cocktail",
         "trigger_tags": ["sound_cocktail", "music", "loud", "lively", "active_soundscape"],
         "tools": ["speaker.play", "projection.play"],
+    },
+    {
+        "id": MICRO_SCENE_ID,
+        "name_cn": "丁香智场 · 校园/街区微场景",
+        "intent": "campus_street_micro_scene_order_and_safety",
+        "trigger_tags": sorted(MICRO_SCENE_TRIGGER_TAGS),
+        "tools": ["show_message", "say", "notify", "log_event"],
     },
 ]
 
@@ -394,12 +396,16 @@ class AgentPlanner:
 
     def _system_prompt(self) -> str:
         return (
-            "你是 Tongyu 智场控制中枢里的通用 Agent planner。"
+            "你是 Tongyu 智场控制中枢里的通用 Agent planner，也是丁香智场 Campus / Street Micro-Scene Agent。"
             "你不直接控制底层电机，只能输出高层 DeviceCommand 工具调用。"
-            "当前展示只允许两个场景：热感知清凉联动、声音鸡尾酒音乐调和。"
+            "当前展示允许三个场景：热感知清凉联动、声音鸡尾酒音乐调和、校园门口/公交候车点/街区路口微场景。"
+            "微场景只处理视频语义和 world state，不识别个人身份。"
+            "微场景只能输出 virtual_display、virtual_speaker、virtual_operator、virtual_logger 目标。"
+            "低风险只观察或记录；中高风险才输出虚拟提醒或通知；单帧图像不能证明长期安全问题。"
             "请只返回一个 JSON 对象，不要 Markdown。"
             "JSON schema: {scenario_id, situation, intent, confidence, priority, "
             "public_reasoning_trace: [{stage,label,output}], commands:[{target_id,target_type,command:{type,params},routing?,ack_required?,timeout_ms?}]}. "
+            "微场景每个 command.params 必须包含 reason、priority、source_frame_id。"
             "public_reasoning_trace 是面向展示的简短可解释轨迹，不要输出私密思维链。"
             "机器人命令优先使用 g1.unitree_sdk_sequence，且必须先 SafetyGuard.CheckPreconditions，再执行 speak/运动/工具，最后 FeedbackAdapter.ReportReady。"
             "安全约束默认 dry_run=true, speed_limit_mps<=0.25, min_human_distance_m>=0.8。"
@@ -437,20 +443,28 @@ class AgentPlanner:
         return parsed
 
     def _normalize_decision(self, decision: Mapping[str, Any], source: str) -> Dict[str, Any]:
-        commands = []
-        for command in decision.get("commands") or []:
-            normalized = self._normalize_command(command)
-            if normalized:
-                commands.append(normalized)
+        scenario_id = str(decision.get("scenario_id") or "unknown")
+        commands, validation_errors = validate_planned_commands(
+            decision.get("commands") or [],
+            scenario_id=scenario_id,
+            source_frame_id=str(decision.get("source_frame_id") or ""),
+        )
+        if not commands and scenario_id != MICRO_SCENE_ID:
+            commands = []
+            for command in decision.get("commands") or []:
+                normalized = self._normalize_command(command)
+                if normalized:
+                    commands.append(normalized)
         return {
             "source": source,
-            "scenario_id": str(decision.get("scenario_id") or "unknown"),
+            "scenario_id": scenario_id,
             "situation": str(decision.get("situation") or ""),
             "intent": str(decision.get("intent") or ""),
             "confidence": _float(decision.get("confidence"), 0.65),
             "priority": _float(decision.get("priority"), 0.5),
             "public_reasoning_trace": _normalize_trace(decision.get("public_reasoning_trace")),
             "commands": commands,
+            "validation_errors": validation_errors,
         }
 
     def _normalize_command(self, command: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -478,6 +492,8 @@ class AgentPlanner:
         latest_robot_ack = _latest_problem_ack(context)
         if latest_robot_ack:
             return self._fallback_recovery_plan(frame, latest_robot_ack)
+        if scenario_id == MICRO_SCENE_ID:
+            return self._micro_scene_plan(frame)
         if scenario_id == "music_cocktail_loop":
             return self._music_cocktail_plan(frame)
         if scenario_id == "heat_cooling_loop":
@@ -491,7 +507,7 @@ class AgentPlanner:
             "priority": _float(frame.get("priority"), 0.4),
             "public_reasoning_trace": [
                 {"stage": "observe", "label": "场景语义已入库", "output": {"space_id": frame.get("space_id")}},
-                {"stage": "gate", "label": "当前 demo 只开放两个场景", "output": {"allowed": [s["id"] for s in SCENARIO_DEFINITIONS]}},
+                {"stage": "gate", "label": "当前 demo 开放三个场景", "output": {"allowed": [s["id"] for s in SCENARIO_DEFINITIONS]}},
             ],
             "commands": [],
         }
@@ -663,6 +679,108 @@ class AgentPlanner:
             "commands": commands,
         }
 
+    def _micro_scene_plan(self, frame: Mapping[str, Any]) -> Dict[str, Any]:
+        risk_level = micro_scene_risk_level(frame)
+        source_frame_id = str(frame.get("frame_id") or "")
+        task_id = f"micro_scene_{int(time.time() * 1000)}"
+        semantics = frame.get("semantics") if isinstance(frame.get("semantics"), Mapping) else {}
+        reason = (
+            f"crossing_conflict_risk={semantics.get('crossing_conflict_risk', 'unknown')}, "
+            f"pedestrian_level={semantics.get('pedestrian_level', 'unknown')}, "
+            f"vehicle_level={semantics.get('vehicle_level', 'unknown')}, "
+            f"queue_pressure={semantics.get('queue_pressure', 'unknown')}"
+        )
+
+        commands: List[Dict[str, Any]] = []
+        if risk_level == "medium":
+            commands = [
+                _virtual_command(
+                    "virtual_display_board",
+                    "virtual_display",
+                    "show_message",
+                    "请注意来往车辆，有序通行。",
+                    reason,
+                    "medium",
+                    source_frame_id,
+                    task_id,
+                ),
+                _virtual_command(
+                    "virtual_event_logger",
+                    "virtual_logger",
+                    "log_event",
+                    "校园门口候车点出现中等微场景秩序风险。",
+                    reason,
+                    "medium",
+                    source_frame_id,
+                    task_id,
+                ),
+            ]
+        elif risk_level == "high":
+            commands = [
+                _virtual_command(
+                    "virtual_display_board",
+                    "virtual_display",
+                    "show_message",
+                    "前方人车混行，请减速慢行，注意行人。",
+                    reason,
+                    "high",
+                    source_frame_id,
+                    task_id,
+                ),
+                _virtual_command(
+                    "virtual_voice_broadcast",
+                    "virtual_speaker",
+                    "say",
+                    "请在候车区内有序等候，避免进入机动车道。",
+                    reason,
+                    "high",
+                    source_frame_id,
+                    task_id,
+                ),
+                _virtual_command(
+                    "virtual_operator_notice",
+                    "virtual_operator",
+                    "notify",
+                    "建议关注校园门口候车点，人车冲突风险升高。",
+                    reason,
+                    "high",
+                    source_frame_id,
+                    task_id,
+                ),
+                _virtual_command(
+                    "virtual_event_logger",
+                    "virtual_logger",
+                    "log_event",
+                    "校园门口候车点出现高风险人车混行/候车压力事件。",
+                    reason,
+                    "high",
+                    source_frame_id,
+                    task_id,
+                ),
+            ]
+
+        validated, validation_errors = validate_planned_commands(
+            commands,
+            scenario_id=MICRO_SCENE_ID,
+            source_frame_id=source_frame_id,
+        )
+        return {
+            "source": "deterministic-fallback",
+            "scenario_id": MICRO_SCENE_ID if validated else "observe_only",
+            "situation": f"micro_scene_risk_{risk_level}",
+            "intent": "virtual_campus_street_attention" if validated else "observe_and_wait",
+            "confidence": 0.78,
+            "priority": {"low": 0.42, "medium": 0.68, "high": 0.86}.get(risk_level, 0.5),
+            "public_reasoning_trace": [
+                {"stage": "L1", "label": "视频语义进入微场景", "output": {"frame_id": source_frame_id, "tags": frame.get("semantic_tags", [])}},
+                {"stage": "L2", "label": "聚合人车状态", "output": dict(semantics)},
+                {"stage": "L3", "label": "风险门控", "output": {"risk_level": risk_level, "reason": reason}},
+                {"stage": "L4", "label": "虚拟设备等待 ACK", "output": {"command_count": len(validated)}},
+            ],
+            "commands": validated,
+            "validation_errors": validation_errors,
+        }
+
     def _fallback_recovery_plan(self, frame: Mapping[str, Any], ack: Mapping[str, Any]) -> Dict[str, Any]:
         task_id = f"recovery_{int(time.time() * 1000)}"
         speech = "收到机器人反馈，当前动作受阻，我将暂停移动并等待重新规划。"
@@ -734,6 +852,8 @@ def detect_scenario(frame: Mapping[str, Any]) -> str:
     temperature = values.get("temperature_c") or values.get("temperature") or values.get("temp_c")
     noise = values.get("noise_db") or values.get("sound_db")
 
+    if should_plan_micro_scene(frame):
+        return MICRO_SCENE_ID
     if any(token in haystack for token in ["music", "音乐", "声音鸡尾酒", "sound_cocktail", "lively", "嘈杂", "活跃"]):
         return "music_cocktail_loop"
     if noise is not None and noise >= 68 and "hot" not in haystack and "热" not in haystack:
@@ -775,6 +895,34 @@ def _default_robot_safety() -> Dict[str, Any]:
         "min_human_distance_m": 0.8,
         "require_debug_mode": True,
         "allow_hot_liquid_contact": False,
+    }
+
+
+def _virtual_command(
+    target_id: str,
+    target_type: str,
+    command_type: str,
+    message: str,
+    reason: str,
+    priority: str,
+    source_frame_id: str,
+    task_id: str,
+) -> Dict[str, Any]:
+    return {
+        "target_id": target_id,
+        "target_type": target_type,
+        "command": {
+            "type": command_type,
+            "params": {
+                "task_id": task_id,
+                "message": message,
+                "reason": reason,
+                "priority": priority,
+                "source_frame_id": source_frame_id,
+            },
+        },
+        "ack_required": True,
+        "timeout_ms": 15000,
     }
 
 

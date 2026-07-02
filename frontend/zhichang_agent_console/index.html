@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>智场同语中枢 Agent</title>
+  <title>丁香智场</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700;900&display=swap" rel="stylesheet">
@@ -12,10 +12,10 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark">ZT</span>
+      <span class="brand-mark">DX</span>
       <div>
-        <p>Agent monitor</p>
-        <h1>智场同语中枢 Agent</h1>
+        <p>Campus / Street Micro-Scene Agent</p>
+        <h1>丁香智场</h1>
       </div>
     </div>
     <nav class="nav-tabs" aria-label="console navigation">
@@ -31,55 +31,124 @@
     </div>
   </header>
 
-  <main id="monitorPage" class="page shell">
-    <section class="sense-panel">
-      <div class="panel-head">
-        <div>
-          <p>Perception terminals</p>
-          <h2>感知语义回传</h2>
+  <main id="monitorPage" class="page campus-shell">
+    <aside class="campus-sidebar">
+      <div class="platform-title">
+        <p>丁香智场 · 校园微场地实时建议中枢</p>
+        <h2>校园场景</h2>
+      </div>
+      <div class="campus-scene-list" aria-label="campus scenes">
+        <button type="button" class="campus-scene overview active">
+          <strong>校园总览</strong>
+          <span>campus overview</span>
+        </button>
+        <button type="button" class="campus-scene live active">
+          <strong>校门口候车点</strong>
+          <span>demo_campus_gate_stop / active</span>
+        </button>
+        <button type="button" class="campus-scene disabled" disabled>
+          <strong>校园巴士站</strong>
+          <span>shuttle_bus_stop / coming soon</span>
+        </button>
+        <button type="button" class="campus-scene disabled" disabled>
+          <strong>食堂入口</strong>
+          <span>dining_hall_entrance / coming soon</span>
+        </button>
+        <button type="button" class="campus-scene disabled" disabled>
+          <strong>图书馆前广场</strong>
+          <span>library_plaza / coming soon</span>
+        </button>
+        <button type="button" class="campus-scene disabled" disabled>
+          <strong>宿舍区路口</strong>
+          <span>dorm_road_crossing / coming soon</span>
+        </button>
+      </div>
+      <section class="arbiter-card">
+        <p>Campus Command Arbiter</p>
+        <h3>校园命令仲裁</h3>
+        <dl>
+          <div><dt>当前模式</dt><dd>single-scene mode</dd></div>
+          <div><dt>当前生效场景</dt><dd>demo_campus_gate_stop</dd></div>
+        </dl>
+        <div class="arbiter-tags">
+          <span>priority</span>
+          <span>cooldown</span>
+          <span>deduplication</span>
+          <span>resource lock</span>
+          <span>operator approval</span>
         </div>
-        <span id="streamCount" class="mini-badge">0</span>
+      </section>
+    </aside>
+
+    <section class="campus-main">
+      <div class="campus-hero">
+        <div>
+          <p>Campus / Street Micro-Scene Agent</p>
+          <h2>丁香智场 · 校园微场地实时建议中枢</h2>
+        </div>
+        <span id="riskBadge" class="risk-badge risk-low">risk -</span>
       </div>
-      <div class="protocol-strip">
-        <span>SceneSemanticFrame</span>
-        <span>RobotACK</span>
-        <span>DeviceACK</span>
-      </div>
-      <div id="streamList" class="stream-list"></div>
-      <div class="operator-goal-card">
-        <div class="goal-head">
+
+      <section class="monitor-card sensor-card">
+        <div class="card-head">
           <div>
-            <p>Operator goal</p>
-            <h3>目标设定</h3>
+            <p>Latest sensor frame</p>
+            <h3>最新传感器帧</h3>
           </div>
-          <span id="goalStatus" class="mini-badge">idle</span>
+          <span id="sensorUpdatedAt" class="mini-badge">waiting</span>
         </div>
-        <textarea id="operatorGoalText" rows="3" spellcheck="false" placeholder="例如：希望现场气氛更活跃一点"></textarea>
-        <button id="sendGoalButton" type="button" class="primary">注入目标语义</button>
-      </div>
-      <div class="world-state-card">
-        <p>World state</p>
-        <h3 id="worldStateTitle">等待场景状态</h3>
-        <div id="worldStateBody" class="world-state-summary"></div>
-      </div>
+        <div id="sensorFrameBody" class="frame-grid"></div>
+      </section>
+
+      <section class="monitor-card">
+        <div class="card-head">
+          <div>
+            <p>SceneSemanticFrame / World State</p>
+            <h3 id="worldStateTitle">等待场景状态</h3>
+          </div>
+          <span id="worldStateConfidence" class="mini-badge">confidence -</span>
+        </div>
+        <div id="worldStateBody" class="semantic-grid"></div>
+      </section>
+
+      <section class="monitor-card">
+        <div class="card-head">
+          <div>
+            <p>Agent trace</p>
+            <h3>智能体简报</h3>
+          </div>
+          <span id="traceCommandCount" class="mini-badge">0 commands</span>
+        </div>
+        <div id="agentTraceSummary" class="trace-summary"></div>
+        <details class="raw-json-drawer">
+          <summary>查看原始 JSON</summary>
+          <pre id="rawJsonBody" class="detail-json">{}</pre>
+        </details>
+      </section>
     </section>
 
-    <section class="trajectory-panel">
-      <div class="run-summary" id="runSummary">
-        <span>Waiting for run</span>
-      </div>
-      <div id="trajectoryList" class="trajectory-list"></div>
-    </section>
-
-    <aside class="inspector-panel">
-      <div class="panel-head">
-        <div>
-          <p>Step inspector</p>
-          <h2 id="inspectorTitle">未选中步骤</h2>
+    <aside class="campus-side">
+      <section class="monitor-card">
+        <div class="card-head">
+          <div>
+            <p>DeviceCommand</p>
+            <h3>虚拟设备命令</h3>
+          </div>
+          <span id="virtualCommandCount" class="mini-badge">0</span>
         </div>
-        <span id="inspectorBadge" class="mini-badge">idle</span>
-      </div>
-      <div id="inspectorBody" class="inspector-body"></div>
+        <div id="virtualCommandList" class="command-list"></div>
+      </section>
+
+      <section class="monitor-card">
+        <div class="card-head">
+          <div>
+            <p>ACK / Dispatch Log</p>
+            <h3>执行反馈</h3>
+          </div>
+          <span id="ackCount" class="mini-badge">0</span>
+        </div>
+        <div id="ackLogList" class="ack-list"></div>
+      </section>
     </aside>
   </main>
 
@@ -130,31 +199,18 @@
       <div class="panel-head">
         <div>
           <p>Output lab</p>
-          <h2>输出测试台</h2>
+          <h2>虚拟输出测试台</h2>
         </div>
         <span class="mini-badge">DeviceCommand</span>
       </div>
       <div class="lab-body">
-        <label class="field-label" for="sprayUrl">喷雾 HTTP 网关地址</label>
-        <input id="sprayUrl" class="text-input" value="http://192.168.1.50:22001" spellcheck="false">
-        <label class="field-label" for="smartPlugIp">智能插座 IP</label>
-        <input id="smartPlugIp" class="text-input" value="192.168.1.156" spellcheck="false">
-        <label class="field-label" for="plugTcpEndpoint">插座接入端</label>
-        <input id="plugTcpEndpoint" class="text-input" value="192.168.1.50:8798" spellcheck="false">
-        <button id="checkSprayGatewayButton" type="button" class="ghost-wide">检测喷雾链路</button>
-        <div id="sprayGatewayStatus" class="gateway-status muted">等待检测：中控 → 喷雾网关 → 智能插座</div>
-        <label class="field-label" for="robotUrl">G1 假机器人地址</label>
-        <input id="robotUrl" class="text-input" value="http://127.0.0.1:8731" spellcheck="false">
-        <div class="command-grid">
-          <button type="button" data-command="spray">喷雾网关</button>
-          <button type="button" data-command="speaker">音响播放</button>
-          <button type="button" data-command="projection">投影视觉</button>
-          <button type="button" data-command="g1">G1 动作链</button>
+        <div class="summary-card">
+          <span>Campus micro-scene output</span>
+          <strong>virtual target only</strong>
+          <p>电子告示牌、语音播报、运营通知与事件记录。</p>
         </div>
-        <label class="field-label" for="outputText">自然语言动作测试</label>
-        <textarea id="outputText" spellcheck="false" rows="4">让 G1 完成安全检查，导航到冰水点，取一杯冰水，递给热感明显的访客，并播报“清凉补给已送达”。</textarea>
         <div class="input-actions">
-          <button id="sendOutputTextButton" type="button" class="primary">让 Agent 生成动作链</button>
+          <button id="sendOutputSequenceButton" type="button" class="primary">发送选中动作链</button>
           <label class="checkline">
             <input id="autoAckOutput" type="checkbox">
             <span>用模拟 ACK 补齐未直连设备</span>

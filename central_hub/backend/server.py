@@ -33,6 +33,12 @@ from flask_sock import Sock
 
 from abc_square_client import ABCSquareAPIError, ABCSquareClient, load_abc_square_config
 from agent_planner import AgentPlanner, SCENARIO_DEFINITIONS
+from scene_command_policy import (
+    MICRO_SCENE_ID,
+    micro_scene_risk_level,
+    should_plan_micro_scene,
+    validate_planned_commands,
+)
 from zhichang_hermes_runtime import ZhichangHermesRuntime, semantic_text_to_frame
 
 # ============================================================
@@ -779,8 +785,10 @@ def _infer_scene_id(frame: Mapping[str, Any]) -> str:
     scene = frame.get("scene") or {}
     scene_id = str(scene.get("situation_id") or "").strip()
     text = _scene_text_blob(frame)
-    if scene_id in {"heat_cooling_loop", "music_cocktail_loop"}:
+    if scene_id in {"heat_cooling_loop", "music_cocktail_loop", MICRO_SCENE_ID}:
         return scene_id
+    if should_plan_micro_scene(frame):
+        return MICRO_SCENE_ID
     if any(token in text for token in ["music", "sound", "cocktail", "loud", "音乐", "声音", "鸡尾酒"]):
         return "music_cocktail_loop"
     if any(token in text for token in ["hot", "heat", "cooling", "spray", "ice_water", "热", "清凉", "冰水", "喷雾"]):
@@ -867,7 +875,12 @@ def decide_agent_mode(frame: Mapping[str, Any], world_state: Mapping[str, Any], 
         or any(token in text for token in deep_keywords)
     )
 
-    if scene_phase == "feedback" or scene_id == "observe_only" or priority < 0.42:
+    if scene_id == MICRO_SCENE_ID and micro_scene_risk_level(frame) == "low":
+        model_loop = "skip"
+        mode = "fast_feedback"
+        thinking = "disabled"
+        reason = "Low-risk micro-scene frame is observed by the fast rule layer without issuing virtual commands."
+    elif scene_phase == "feedback" or scene_id == "observe_only" or priority < 0.42:
         model_loop = "skip"
         mode = "fast_feedback"
         thinking = "disabled"
@@ -1021,6 +1034,8 @@ def default_routing_for_command(target_id: str, target_type: str, command_type: 
         return {"http_poll": f"/api/devices/{target_id}/commands", "tcp_endpoint": "12004"}
     if target_type == "projection_gateway":
         return {"http_poll": f"/api/devices/{target_id}/commands", "tcp_endpoint": "12005"}
+    if target_type in {"virtual_display", "virtual_speaker", "virtual_operator", "virtual_logger"}:
+        return {"http_poll": f"/api/devices/{target_id}/commands", "virtual": True}
     return {"http_poll": f"/api/devices/{target_id}/commands"}
 
 
@@ -1029,6 +1044,10 @@ DEFAULT_AGENT_TARGET_IDS = {
     "spray_gateway": "spray_gateway",
     "speaker_gateway": "speaker_gateway",
     "projection_gateway": "projection_gateway",
+    "virtual_display": "virtual_display_board",
+    "virtual_speaker": "virtual_voice_broadcast",
+    "virtual_operator": "virtual_operator_notice",
+    "virtual_logger": "virtual_event_logger",
 }
 
 
@@ -1264,13 +1283,49 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
     )
     planner_decision = hermes_result["planner_decision"]
     hermes_turn = hermes_result["hermes_turn"]
-    planned_commands = planner_decision.get("commands", [])
+    scenario_id = str(planner_decision.get("scenario_id") or "unknown")
+    planned_commands, command_validation_errors = validate_planned_commands(
+        planner_decision.get("commands", []),
+        scenario_id=scenario_id,
+        source_frame_id=frame.frame_id,
+    )
+    if command_validation_errors:
+        planner_decision["command_validation_errors"] = command_validation_errors
+        planner_decision["planner_warning"] = (
+            (planner_decision.get("planner_warning") or "") + " "
+            + "Invalid planned commands were filtered before materialization."
+        ).strip()
+        if scenario_id == MICRO_SCENE_ID and not planned_commands:
+            fallback_decision = agent_planner._fallback_plan(frame_dict, context)
+            fallback_scenario_id = str(fallback_decision.get("scenario_id") or "observe_only")
+            fallback_commands, fallback_errors = validate_planned_commands(
+                fallback_decision.get("commands", []),
+                scenario_id=fallback_scenario_id,
+                source_frame_id=frame.frame_id,
+            )
+            if fallback_commands:
+                fallback_decision = dict(fallback_decision)
+                fallback_decision["command_validation_errors"] = command_validation_errors
+                fallback_decision["validator_fallback"] = "invalid_micro_scene_llm_commands_replaced_by_rule_fallback"
+                planner_decision = fallback_decision
+                scenario_id = fallback_scenario_id
+                planned_commands = fallback_commands
+            else:
+                planner_decision["validator_fallback"] = {
+                    "action": "observe_only",
+                    "fallback_errors": fallback_errors,
+                }
+                planner_decision["scenario_id"] = "observe_only"
+                planner_decision["commands"] = []
+                scenario_id = "observe_only"
+                planned_commands = []
+    planner_decision["commands"] = planned_commands
     commands = [
         materialize_agent_command(
             planned,
             run_id=run_id,
             space_id=space_id,
-            scenario_id=planner_decision.get("scenario_id", "unknown"),
+            scenario_id=scenario_id,
             index=index,
             route_overrides=route_overrides,
         )
@@ -1302,6 +1357,8 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
         "planner": planner_decision.get("provider"),
         "scenario_id": planner_decision.get("scenario_id"),
         "planner_warning": planner_decision.get("planner_warning"),
+        "command_validation_errors": planner_decision.get("command_validation_errors"),
+        "validator_fallback": planner_decision.get("validator_fallback"),
     }
     agent_run_store[run_id] = agent_run
     context = get_agent_context(space_id)

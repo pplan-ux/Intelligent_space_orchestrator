@@ -5,6 +5,9 @@ const DEFAULT_ROBOT_BASE_URL = "http://127.0.0.1:8731";
 const DEFAULT_SPRAY_GATEWAY_URL = "http://192.168.1.50:22001";
 const DEFAULT_SMART_PLUG_IP = "192.168.1.156";
 const DEFAULT_PLUG_TCP_ENDPOINT = "192.168.1.50:8798";
+const ACTIVE_CAMPUS_SPACE_ID = "demo_campus_gate_stop";
+const VIRTUAL_TARGET_PREFIX = "virtual_";
+const VIRTUAL_OUTPUT_CATEGORY = "virtual_micro_scene";
 
 const state = {
   page: "monitor",
@@ -12,11 +15,13 @@ const state = {
   turns: [],
   conversation: [],
   worldStates: {},
+  commandHistory: [],
+  ackHistory: [],
   ioRegistry: null,
   inputSelection: [],
   outputSelection: [],
   inputLayerFilter: "all",
-  outputCategoryFilter: "all",
+  outputCategoryFilter: VIRTUAL_OUTPUT_CATEGORY,
   selectedStepId: null,
   busy: false,
 };
@@ -215,6 +220,14 @@ async function fetchJson(path, options = {}) {
     throw new Error(payload.error || payload.message || payload.detail || `HTTP ${response.status}`);
   }
   return payload;
+}
+
+async function fetchOptionalJson(path, fallback) {
+  try {
+    return await fetchJson(path);
+  } catch {
+    return fallback;
+  }
 }
 
 function escapeHtml(value) {
@@ -461,24 +474,11 @@ function installLabTemplates() {
           <span id="outputAssemblyCount" class="mini-badge">0</span>
         </div>
         <div class="lab-body">
-          <div class="gateway-card">
-            <label class="field-label" for="sprayUrl">喷雾 HTTP 网关地址</label>
-            <input id="sprayUrl" class="text-input" value="${DEFAULT_SPRAY_GATEWAY_URL}" spellcheck="false">
-            <div class="device-map">
-              <label>
-                <span>智能插座 IP</span>
-                <input id="smartPlugIp" class="text-input compact-input" value="${DEFAULT_SMART_PLUG_IP}" spellcheck="false">
-              </label>
-              <label>
-                <span>插座接入端</span>
-                <input id="plugTcpEndpoint" class="text-input compact-input" value="${DEFAULT_PLUG_TCP_ENDPOINT}" spellcheck="false">
-              </label>
-            </div>
-            <button id="checkSprayGatewayButton" type="button" class="ghost-wide">检测喷雾链路</button>
-            <div id="sprayGatewayStatus" class="gateway-status muted">等待检测：中控 → 喷雾网关 → 智能插座</div>
+          <div class="summary-card">
+            <span>Campus micro-scene output</span>
+            <strong>仅展示 virtual target</strong>
+            <p>当前平台界面默认聚焦电子告示牌、语音播报、运营通知和事件记录。</p>
           </div>
-          <label class="field-label" for="robotUrl">G1 测试端地址</label>
-          <input id="robotUrl" class="text-input" value="${DEFAULT_ROBOT_BASE_URL}" spellcheck="false">
           <div id="outputAssemblyList" class="assembly-list"></div>
           <div class="input-actions">
             <button id="sendOutputSequenceButton" type="button" class="primary">发送选中动作链</button>
@@ -488,9 +488,6 @@ function installLabTemplates() {
             <input id="autoAckOutput" type="checkbox">
             <span>用模拟 ACK 补齐未直连设备</span>
           </label>
-          <label class="field-label" for="outputText">自然语言动作测试</label>
-          <textarea id="outputText" spellcheck="false" rows="3">让 G1 完成安全检查，导航到冰水点，取一杯冰水，递给热感明显的访客，并播报“清凉补给已送达”。</textarea>
-          <button id="sendOutputTextButton" type="button" class="ghost-wide">让 Agent 生成动作链</button>
         </div>
       </section>
       <section class="lab-panel result-panel">
@@ -613,16 +610,16 @@ function inferScenarioLabel(tags) {
 
 function renderOutputLab() {
   if (!$("#outputRegistryList")) return;
-  const categories = state.ioRegistry?.output_tools?.categories || [];
-  const actions = registryOutputActions();
+  const categories = (state.ioRegistry?.output_tools?.categories || [])
+    .filter((category) => category.id === VIRTUAL_OUTPUT_CATEGORY);
+  const actions = registryOutputActions().filter((action) => String(action.target_id || "").startsWith(VIRTUAL_TARGET_PREFIX));
   const filter = $("#outputCategoryFilter");
   if (filter) {
-    const options = [`<option value="all">全部工具</option>`]
-      .concat(categories.map((category) => `<option value="${escapeHtml(category.id)}">${escapeHtml(category.label || category.id)}</option>`));
+    const options = categories.map((category) => `<option value="${escapeHtml(category.id)}">${escapeHtml(category.label || category.id)}</option>`);
     filter.innerHTML = options.join("");
-    filter.value = state.outputCategoryFilter;
+    filter.value = VIRTUAL_OUTPUT_CATEGORY;
   }
-  const filtered = state.outputCategoryFilter === "all" ? actions : actions.filter((action) => action.category === state.outputCategoryFilter);
+  const filtered = actions.filter((action) => action.category === VIRTUAL_OUTPUT_CATEGORY);
   $("#outputRegistryCount").textContent = `${filtered.length}`;
   $("#outputRegistryList").innerHTML = filtered.map((action) => {
     const commandTypeText = action.command?.type || "g1.unitree_sdk_sequence.step";
@@ -635,7 +632,10 @@ function renderOutputLab() {
       </button>
     `;
   }).join("") || `<div class="empty">没有匹配的输出动作</div>`;
-  $("#outputPresetList").innerHTML = registryOutputPresets().map((preset) => `
+  const virtualIds = new Set(actions.map((action) => action.id));
+  $("#outputPresetList").innerHTML = registryOutputPresets()
+    .filter((preset) => (preset.action_ids || []).every((id) => virtualIds.has(id)))
+    .map((preset) => `
     <button class="preset-chip" type="button" data-output-preset="${escapeHtml(preset.id)}">
       ${escapeHtml(preset.label || preset.id)}
     </button>
@@ -1139,16 +1139,20 @@ async function delayedRefresh() {
 
 async function refreshAll() {
   try {
-    const [health, runtime, turns, conversation, worldStates] = await Promise.all([
+    const [health, runtime, turns, conversation, worldState, commandHistory, ackHistory] = await Promise.all([
       fetchJson("/api/health"),
       fetchJson("/api/hermes/status"),
       fetchJson("/api/hermes/turns/latest?limit=30"),
       fetchJson("/api/hermes/conversation?limit=160"),
-      fetchJson("/api/agent/world-state"),
+      fetchOptionalJson(`/api/agent/world-state/${ACTIVE_CAMPUS_SPACE_ID}`, { world_state: null }),
+      fetchOptionalJson("/api/commands/history?limit=20", { commands: [] }),
+      fetchOptionalJson("/api/device/ack/history?limit=20", { acks: [] }),
     ]);
     state.turns = turns.turns || [];
     state.conversation = conversation.messages || [];
-    state.worldStates = worldStates.world_states || {};
+    state.worldStates = worldState.world_state ? { [ACTIVE_CAMPUS_SPACE_ID]: worldState.world_state } : {};
+    state.commandHistory = commandHistory.commands || [];
+    state.ackHistory = ackHistory.acks || [];
 
     const provider = (runtime.candidate_providers || []).find((item) => item.configured) || (runtime.candidate_providers || [])[0] || {};
     const latestTurn = last(state.turns);
@@ -1160,7 +1164,6 @@ async function refreshAll() {
     setStatus($("#modelStatus"), provider.model ? `${provider.provider} / ${provider.model}` : "模型未配置", provider.api_key_configured ? "ok" : "bad");
     setStatus($("#policyStatus"), `${latestMode.mode || "fast_planner"} · thinking ${thinking}${llmStatus ? ` · ${llmStatus}` : ""}`, thinking === "enabled" ? "warn" : "ok");
 
-    renderConversation();
     renderWorldState();
     renderTrajectory();
     renderInspector();
@@ -1200,6 +1203,7 @@ function protocolName(message) {
 }
 
 function renderConversation() {
+  if (!$("#streamCount") || !$("#streamList")) return;
   const messages = protocolMessages();
   $("#streamCount").textContent = `${messages.length}`;
   const container = $("#streamList");
@@ -1232,31 +1236,154 @@ function renderConversation() {
   container.scrollTop = container.scrollHeight;
 }
 
-function renderWorldState() {
-  const worldState = latestWorldState();
-  if (!worldState) {
-    $("#worldStateTitle").textContent = "等待场景状态";
-    $("#worldStateBody").innerHTML = `<div class="empty compact">等待场景语义进入中枢</div>`;
-    return;
-  }
-  $("#worldStateTitle").textContent = `${worldState.active_scene_id || "observe_only"} / ${worldState.scene_phase || "-"}`;
-  const tags = (worldState.semantic_tags || []).slice(0, 6);
-  $("#worldStateBody").innerHTML = `
-    <div class="world-summary-line">${escapeHtml(worldState.summary || "当前场景稳定运行中")}</div>
-    <div class="world-metrics">
-      <span>${escapeHtml(worldState.space_id || "-")}</span>
-      <span>priority ${escapeHtml(String(worldState.priority ?? "-"))}</span>
-      <span>confidence ${escapeHtml(String(worldState.confidence ?? "-"))}</span>
-    </div>
-    <div class="world-tags">
-      ${tags.map((tag) => `<span>${escapeHtml(tag)}</span>`).join("")}
+function isVirtualCommand(command) {
+  return String(command?.target_id || "").startsWith(VIRTUAL_TARGET_PREFIX);
+}
+
+function virtualCommands() {
+  return (state.commandHistory || []).filter(isVirtualCommand);
+}
+
+function latestTurn() {
+  const turns = state.turns || [];
+  return [...turns].reverse().find((turn) => (
+    turn.space_id === ACTIVE_CAMPUS_SPACE_ID
+    || turn.world_state?.space_id === ACTIVE_CAMPUS_SPACE_ID
+    || turn.scenario_id === "micro_scene_campus_gate_transit_stop"
+    || turn.planner_decision?.scenario_id === "micro_scene_campus_gate_transit_stop"
+  )) || last(turns);
+}
+
+function commandAck(command) {
+  if (command?.latest_device_ack) return command.latest_device_ack;
+  return (state.ackHistory || []).find((ack) => ack.message_id === command?.message_id) || null;
+}
+
+function riskClass(risk) {
+  const normalized = String(risk || "low").toLowerCase();
+  if (normalized === "high") return "risk-high";
+  if (normalized === "medium") return "risk-medium";
+  return "risk-low";
+}
+
+function renderMetric(label, value, extraClass = "") {
+  return `
+    <div class="metric-tile ${extraClass}">
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value ?? "-")}</strong>
     </div>
   `;
 }
 
+function renderWorldState() {
+  const worldState = latestWorldState();
+  if (!worldState) {
+    $("#worldStateTitle").textContent = "等待场景状态";
+    $("#worldStateBody").innerHTML = `<div class="empty compact">等待 demo_campus_gate_stop 语义帧</div>`;
+    $("#sensorFrameBody").innerHTML = `<div class="empty compact">暂无传感器帧</div>`;
+    $("#riskBadge").textContent = "risk -";
+    $("#riskBadge").className = "risk-badge risk-low";
+    renderVirtualCommands();
+    renderAckLog();
+    return;
+  }
+  const signals = worldState.signals || {};
+  const safety = worldState.safety || {};
+  const rawRef = last(worldState.terminal_refs || []) || {};
+  const risk = safety.risk_level || "low";
+  $("#worldStateTitle").textContent = worldState.active_scene_id || "observe_only";
+  $("#worldStateConfidence").textContent = `confidence ${worldState.confidence ?? "-"}`;
+  $("#sensorUpdatedAt").textContent = timeOnly(worldState.updated_at) || "updated";
+  $("#riskBadge").textContent = `risk ${risk}`;
+  $("#riskBadge").className = `risk-badge ${riskClass(risk)}`;
+  $("#sensorFrameBody").innerHTML = `
+    ${renderMetric("space_id", worldState.space_id || ACTIVE_CAMPUS_SPACE_ID)}
+    ${renderMetric("active_scene_id", worldState.active_scene_id || "-")}
+    ${renderMetric("source_type", rawRef.source_type || "-")}
+    ${renderMetric("source_image_path", rawRef.source_image_path || "-", "wide")}
+    ${renderMetric("updated_at", worldState.updated_at || "-", "wide")}
+  `;
+  $("#worldStateBody").innerHTML = `
+    ${renderMetric("pedestrian_level", signals.pedestrian_level || "-")}
+    ${renderMetric("vehicle_level", signals.vehicle_level || "-")}
+    ${renderMetric("bus_presence", String(Boolean(signals.bus_presence)))}
+    ${renderMetric("queue_pressure", signals.queue_pressure || "-")}
+    ${renderMetric("crossing_conflict_risk", signals.crossing_conflict_risk || "-", riskClass(signals.crossing_conflict_risk))}
+    ${renderMetric("risk_level", risk, riskClass(risk))}
+    ${renderMetric("confidence", worldState.confidence ?? "-")}
+    ${renderMetric("detected_objects", JSON.stringify(signals.detected_objects || {}), "wide")}
+  `;
+  renderVirtualCommands();
+  renderAckLog();
+}
+
 function latestWorldState() {
-  const states = Object.values(state.worldStates || {});
-  return states.sort((a, b) => String(a.updated_at || "").localeCompare(String(b.updated_at || ""))).at(-1) || null;
+  return state.worldStates?.[ACTIVE_CAMPUS_SPACE_ID] || null;
+}
+
+function renderVirtualCommands() {
+  const commands = virtualCommands().slice(-12).reverse();
+  const container = $("#virtualCommandList");
+  if (!container) return;
+  $("#virtualCommandCount").textContent = `${commands.length}`;
+  if (!commands.length) {
+    container.innerHTML = `<div class="empty compact">暂无虚拟 DeviceCommand</div>`;
+    return;
+  }
+  container.innerHTML = commands.map((command) => {
+    const params = command.command?.params || {};
+    const ack = commandAck(command);
+    return `
+      <article class="command-card">
+        <div class="command-card-head">
+          <strong>${escapeHtml(command.target_id || "-")}</strong>
+          <span>${escapeHtml(commandType(command))}</span>
+        </div>
+        <p>${escapeHtml(params.message || params.task_id || "")}</p>
+        <dl>
+          <div><dt>priority</dt><dd>${escapeHtml(params.priority || "-")}</dd></div>
+          <div><dt>source_frame_id</dt><dd>${escapeHtml(params.source_frame_id || "-")}</dd></div>
+          <div><dt>ACK</dt><dd>${escapeHtml(ack?.status || "pending")}</dd></div>
+        </dl>
+      </article>
+    `;
+  }).join("");
+}
+
+function renderAckLog() {
+  const commandAcks = virtualCommands().map(commandAck).filter(Boolean);
+  const historyAcks = (state.ackHistory || []).filter((ack) => String(ack.target_id || "").startsWith(VIRTUAL_TARGET_PREFIX));
+  const seen = new Set();
+  const acks = [...commandAcks, ...historyAcks]
+    .filter((ack) => {
+      const key = `${ack.message_id || ""}/${ack.stage || ""}/${ack.target_id || ""}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(-12)
+    .reverse();
+  const container = $("#ackLogList");
+  if (!container) return;
+  $("#ackCount").textContent = `${acks.length}`;
+  if (!acks.length) {
+    container.innerHTML = `<div class="empty compact">等待 virtual 设备 ACK</div>`;
+    return;
+  }
+  container.innerHTML = acks.map((ack) => `
+    <article class="ack-card">
+      <div class="command-card-head">
+        <strong>${escapeHtml(ack.target_id || "-")}</strong>
+        <span class="${statusClass(ack.status)}">${escapeHtml(ack.status || "-")}</span>
+      </div>
+      <dl>
+        <div><dt>stage</dt><dd>${escapeHtml(ack.stage || "-")}</dd></div>
+        <div><dt>progress</dt><dd>${escapeHtml(ack.progress ?? "-")}</dd></div>
+        <div><dt>simulated</dt><dd>${escapeHtml(String(Boolean(ack.simulated)))}</dd></div>
+        <div><dt>device_time</dt><dd>${escapeHtml(ack.device_time || "-")}</dd></div>
+      </dl>
+    </article>
+  `).join("");
 }
 
 function stepView(step) {
@@ -1278,27 +1405,25 @@ function stepView(step) {
 }
 
 function renderTrajectory() {
-  const turn = last(state.turns);
-  const container = $("#trajectoryList");
+  const turn = latestTurn();
+  const container = $("#agentTraceSummary");
+  if (!container) return;
   if (!turn) {
-    $("#runSummary").innerHTML = `<span>Waiting for run</span>`;
-    container.innerHTML = `<div class="empty">暂无 Agent 轨迹</div>`;
+    $("#traceCommandCount").textContent = "0 commands";
+    container.innerHTML = `<div class="empty compact">暂无 Agent 回合</div>`;
     return;
   }
-  const steps = turn.steps || [];
-  if (!state.selectedStepId || !steps.some((step) => step.step_id === state.selectedStepId)) {
-    state.selectedStepId = steps[steps.length - 1]?.step_id || null;
-  }
-  const toolCount = steps.filter((step) => String(step.stage || "").includes("tool.complete")).length;
-  const commandCount = (turn.commands || []).length;
-  const llmStatus = turn.planner_decision?.provider?.llm_status || "-";
-  const thinking = turn.agent_mode?.thinking?.type || turn.planner_decision?.provider?.thinking?.type || "disabled";
-  $("#runSummary").innerHTML = `
-    <span>${escapeHtml(turn.run_id || "run")}</span>
-    <b>${escapeHtml(turn.scenario_id || "observe_only")} · ${commandCount} commands · ${toolCount} tool steps</b>
-    <small>${escapeHtml(turn.status || "running")} / ${escapeHtml(turn.space_id || "-")} / ${escapeHtml(llmStatus)} / thinking ${escapeHtml(thinking)}</small>
+  const provider = turn.planner_decision?.provider || {};
+  const commands = (turn.commands || []).filter(isVirtualCommand);
+  const llmStatus = provider.llm_status || turn.llm_attempt?.status || "-";
+  $("#traceCommandCount").textContent = `${commands.length} commands`;
+  container.innerHTML = `
+    ${renderMetric("scenario_id", turn.scenario_id || turn.planner_decision?.scenario_id || "observe_only")}
+    ${renderMetric("intent", turn.intent || turn.planner_decision?.intent || "-")}
+    ${renderMetric("llm_status", llmStatus)}
+    ${renderMetric("model", provider.model || turn.llm_attempt?.model || "-")}
+    ${renderMetric("command_count", commands.length)}
   `;
-  container.innerHTML = steps.map((step) => renderStep(step)).join("");
 }
 
 function renderStep(step) {
@@ -1320,27 +1445,14 @@ function renderStep(step) {
 }
 
 function renderInspector() {
-  const turn = last(state.turns);
-  const steps = turn?.steps || [];
-  const step = steps.find((item) => item.step_id === state.selectedStepId) || last(steps);
-  if (!step) {
-    $("#inspectorTitle").textContent = "未选中步骤";
-    $("#inspectorBadge").textContent = "idle";
-    $("#inspectorBody").innerHTML = `<div class="empty">点击轨迹步骤查看细节</div>`;
-    return;
-  }
-  const view = stepView(step);
-  $("#inspectorTitle").textContent = view.title;
-  $("#inspectorBadge").textContent = view.badge;
-  $("#inspectorBody").innerHTML = `
-    <dl class="detail-list">
-      <div><dt>layer</dt><dd>${escapeHtml(view.badge)}</dd></div>
-      <div><dt>chain</dt><dd>${escapeHtml(step.chain || "-")}</dd></div>
-      <div><dt>tool</dt><dd>${escapeHtml(step.tool_name || "-")}</dd></div>
-      <div><dt>time</dt><dd>${escapeHtml(step.timestamp || "-")}</dd></div>
-    </dl>
-    <pre class="detail-json">${pretty(step)}</pre>
-  `;
+  const raw = $("#rawJsonBody");
+  if (!raw) return;
+  raw.innerHTML = pretty({
+    world_state: latestWorldState(),
+    latest_turn: latestTurn(),
+    virtual_commands: virtualCommands(),
+    virtual_acks: (state.ackHistory || []).filter((ack) => String(ack.target_id || "").startsWith(VIRTUAL_TARGET_PREFIX)),
+  });
 }
 
 function timeOnly(value) {
