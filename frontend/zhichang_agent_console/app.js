@@ -17,6 +17,9 @@ const state = {
   worldStates: {},
   commandHistory: [],
   ackHistory: [],
+  campusSites: [],
+  arbiterStatus: null,
+  learningScorecard: null,
   ioRegistry: null,
   inputSelection: [],
   outputSelection: [],
@@ -1139,7 +1142,7 @@ async function delayedRefresh() {
 
 async function refreshAll() {
   try {
-    const [health, runtime, turns, conversation, worldState, commandHistory, ackHistory] = await Promise.all([
+    const [health, runtime, turns, conversation, worldState, commandHistory, ackHistory, campusSites, arbiterStatus, learningScorecard] = await Promise.all([
       fetchJson("/api/health"),
       fetchJson("/api/hermes/status"),
       fetchJson("/api/hermes/turns/latest?limit=30"),
@@ -1147,12 +1150,18 @@ async function refreshAll() {
       fetchOptionalJson(`/api/agent/world-state/${ACTIVE_CAMPUS_SPACE_ID}`, { world_state: null }),
       fetchOptionalJson("/api/commands/history?limit=20", { commands: [] }),
       fetchOptionalJson("/api/device/ack/history?limit=20", { acks: [] }),
+      fetchOptionalJson("/api/dingxiang/sites", { sites: [] }),
+      fetchOptionalJson("/api/campus/arbiter/status", null),
+      fetchOptionalJson("/api/dingxiang/learning-scorecard", null),
     ]);
     state.turns = turns.turns || [];
     state.conversation = conversation.messages || [];
     state.worldStates = worldState.world_state ? { [ACTIVE_CAMPUS_SPACE_ID]: worldState.world_state } : {};
     state.commandHistory = commandHistory.commands || [];
     state.ackHistory = ackHistory.acks || [];
+    state.campusSites = campusSites.sites || [];
+    state.arbiterStatus = arbiterStatus;
+    state.learningScorecard = learningScorecard;
 
     const provider = (runtime.candidate_providers || []).find((item) => item.configured) || (runtime.candidate_providers || [])[0] || {};
     const latestTurn = last(state.turns);
@@ -1165,6 +1174,9 @@ async function refreshAll() {
     setStatus($("#policyStatus"), `${latestMode.mode || "fast_planner"} · thinking ${thinking}${llmStatus ? ` · ${llmStatus}` : ""}`, thinking === "enabled" ? "warn" : "ok");
 
     renderWorldState();
+    renderCampusSites();
+    renderArbiterStatus();
+    renderLearningScorecard();
     renderTrajectory();
     renderInspector();
     if (state.page === "output") {
@@ -1275,12 +1287,63 @@ function renderMetric(label, value, extraClass = "") {
   `;
 }
 
+function renderCampusSites() {
+  const container = $("#campusSceneList");
+  if (!container) return;
+  const sites = state.campusSites || [];
+  if (!sites.length) return;
+  container.innerHTML = [
+    `<button type="button" class="campus-scene overview active"><strong>校园总览</strong><span>campus overview</span></button>`,
+    ...sites.map((site) => {
+      const active = site.space_id === ACTIVE_CAMPUS_SPACE_ID ? " live active" : "";
+      const disabled = site.status !== "active" ? " disabled" : "";
+      const risk = site.risk_level && site.risk_level !== "unknown" ? ` / ${site.risk_level}` : "";
+      return `
+        <button type="button" class="campus-scene${active}${disabled}" ${site.status !== "active" ? "disabled" : ""}>
+          <strong>${escapeHtml(site.site_name || site.space_id)}</strong>
+          <span>${escapeHtml(site.space_id || "-")} / ${escapeHtml(site.status || "-")}${escapeHtml(risk)}</span>
+        </button>
+      `;
+    }),
+  ].join("");
+}
+
+function renderArbiterStatus() {
+  const node = $("#arbiterStatusBody");
+  if (!node) return;
+  const status = state.arbiterStatus || {};
+  const decision = status.last_decision || {};
+  node.innerHTML = `
+    <div><dt>当前模式</dt><dd>${escapeHtml(status.mode || "active")}</dd></div>
+    <div><dt>当前生效场景</dt><dd>${escapeHtml(decision.space_id || ACTIVE_CAMPUS_SPACE_ID)}</dd></div>
+    <div><dt>approved</dt><dd>${escapeHtml(status.approved_count ?? 0)}</dd></div>
+    <div><dt>suppressed</dt><dd>${escapeHtml(status.suppressed_count ?? 0)}</dd></div>
+  `;
+}
+
+function renderLearningScorecard() {
+  const node = $("#learningScorecardBody");
+  if (!node) return;
+  const scorecard = state.learningScorecard || {};
+  const metrics = scorecard.metrics || {};
+  const derived = scorecard.derived || {};
+  node.innerHTML = `
+    <div><dt>frames</dt><dd>${escapeHtml(metrics.total_frames ?? 0)}</dd></div>
+    <div><dt>high risk</dt><dd>${escapeHtml(metrics.high_risk_frames ?? 0)}</dd></div>
+    <div><dt>approved</dt><dd>${escapeHtml(metrics.commands_approved ?? 0)}</dd></div>
+    <div><dt>suppressed</dt><dd>${escapeHtml(metrics.commands_suppressed ?? 0)}</dd></div>
+    <div><dt>ack success</dt><dd>${escapeHtml(derived.ack_success_rate ?? 0)}</dd></div>
+  `;
+}
+
 function renderWorldState() {
   const worldState = latestWorldState();
   if (!worldState) {
     $("#worldStateTitle").textContent = "等待场景状态";
     $("#worldStateBody").innerHTML = `<div class="empty compact">等待 demo_campus_gate_stop 语义帧</div>`;
     $("#sensorFrameBody").innerHTML = `<div class="empty compact">暂无传感器帧</div>`;
+    const image = $("#framePreviewImage");
+    if (image) image.removeAttribute("src");
     $("#riskBadge").textContent = "risk -";
     $("#riskBadge").className = "risk-badge risk-low";
     renderVirtualCommands();
@@ -1294,6 +1357,8 @@ function renderWorldState() {
   $("#worldStateTitle").textContent = worldState.active_scene_id || "observe_only";
   $("#worldStateConfidence").textContent = `confidence ${worldState.confidence ?? "-"}`;
   $("#sensorUpdatedAt").textContent = timeOnly(worldState.updated_at) || "updated";
+  const image = $("#framePreviewImage");
+  if (image) image.src = `/api/micro-scene/frame/${encodeURIComponent(worldState.space_id || ACTIVE_CAMPUS_SPACE_ID)}?t=${encodeURIComponent(worldState.latest_frame_id || Date.now())}`;
   $("#riskBadge").textContent = `risk ${risk}`;
   $("#riskBadge").className = `risk-badge ${riskClass(risk)}`;
   $("#sensorFrameBody").innerHTML = `

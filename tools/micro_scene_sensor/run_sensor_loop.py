@@ -20,9 +20,20 @@ def main() -> int:
     parser.add_argument("--hub", default="http://127.0.0.1:8798")
     parser.add_argument("--camera-index", type=int, default=0)
     parser.add_argument("--profile", choices=["detected", "empty", "vehicle_only", "high_conflict"], default="detected")
+    parser.add_argument("--space-id", default="demo_campus_gate_stop")
+    parser.add_argument("--site-name", default="校门口候车点")
+    parser.add_argument("--scene-type", default="campus_gate_or_transit_stop")
     args = parser.parse_args()
 
-    print(f"Starting micro-scene loop: source={args.source}, profile={args.profile}, interval={args.interval}s, hub={args.hub}")
+    print(
+        "Starting micro-scene loop: source={source}, profile={profile}, space_id={space_id}, interval={interval}s, hub={hub}".format(
+            source=args.source,
+            profile=args.profile,
+            space_id=args.space_id,
+            interval=args.interval,
+            hub=args.hub,
+        )
+    )
     try:
         while True:
             result = execute_once(
@@ -30,6 +41,9 @@ def main() -> int:
                 hub_url=args.hub,
                 camera_index=args.camera_index,
                 profile=args.profile,
+                space_id=args.space_id,
+                site_name=args.site_name,
+                scene_type=args.scene_type,
                 print_summary=False,
             )
             payload = result["payload"]

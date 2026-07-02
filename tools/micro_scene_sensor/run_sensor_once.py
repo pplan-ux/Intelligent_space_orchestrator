@@ -72,6 +72,9 @@ def execute_once(
     hub_url: str,
     camera_index: int = 0,
     profile: str = "detected",
+    space_id: str = "demo_campus_gate_stop",
+    site_name: str = "校门口候车点",
+    scene_type: str = "campus_gate_or_transit_stop",
     print_summary: bool = True,
 ) -> Dict[str, Any]:
     image_path, source_type, sensor_adapter = _get_image(source, camera_index)
@@ -80,7 +83,14 @@ def execute_once(
         "image_path": str(image_path),
     }
     analysis = _apply_profile(base_analysis, profile)
-    payload = build_scene_frame(analysis, source_type=source_type, sensor_adapter=sensor_adapter)
+    payload = build_scene_frame(
+        analysis,
+        source_type=source_type,
+        sensor_adapter=sensor_adapter,
+        space_id=space_id,
+        site_name=site_name,
+        scene_type=scene_type,
+    )
     hub_response = post_scene_frame(payload, hub_url=hub_url)
 
     result = {
@@ -94,6 +104,9 @@ def execute_once(
         print("")
         print("Micro-scene sensor summary")
         print(f"profile: {profile}")
+        print(f"space_id: {space_id}")
+        print(f"site_name: {site_name}")
+        print(f"scene_type: {scene_type}")
         print(f"image_path: {image_path}")
         print(f"detected_objects: {analysis.get('detected_objects')}")
         print(f"pedestrian_level: {semantics.get('pedestrian_level')}")
@@ -110,8 +123,19 @@ def main() -> int:
     parser.add_argument("--hub", default="http://127.0.0.1:8798")
     parser.add_argument("--camera-index", type=int, default=0)
     parser.add_argument("--profile", choices=["detected", "empty", "vehicle_only", "high_conflict"], default="detected")
+    parser.add_argument("--space-id", default="demo_campus_gate_stop")
+    parser.add_argument("--site-name", default="校门口候车点")
+    parser.add_argument("--scene-type", default="campus_gate_or_transit_stop")
     args = parser.parse_args()
-    execute_once(source=args.source, hub_url=args.hub, camera_index=args.camera_index, profile=args.profile)
+    execute_once(
+        source=args.source,
+        hub_url=args.hub,
+        camera_index=args.camera_index,
+        profile=args.profile,
+        space_id=args.space_id,
+        site_name=args.site_name,
+        scene_type=args.scene_type,
+    )
     return 0
 
 

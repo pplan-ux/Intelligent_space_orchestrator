@@ -1,0 +1,45 @@
+{
+  "schema_version": "dingxiang_campus_sites.v1",
+  "sites": [
+    {
+      "space_id": "demo_campus_gate_stop",
+      "site_name": "校门口候车点",
+      "scene_type": "campus_gate_or_transit_stop",
+      "status": "active",
+      "sensor_adapter": "calgary",
+      "semantic_focus": "行人、车辆、公交、候车压力、人车冲突风险"
+    },
+    {
+      "space_id": "shuttle_bus_stop",
+      "site_name": "校园巴士站",
+      "scene_type": "campus_shuttle_stop",
+      "status": "planned",
+      "sensor_adapter": "sample",
+      "semantic_focus": "排队长度、候车拥挤、车辆到达"
+    },
+    {
+      "space_id": "dining_hall_entrance",
+      "site_name": "食堂入口",
+      "scene_type": "campus_queue_space",
+      "status": "planned",
+      "sensor_adapter": "sample",
+      "semantic_focus": "排队溢出、通道阻塞、人群聚集"
+    },
+    {
+      "space_id": "library_plaza",
+      "site_name": "图书馆前广场",
+      "scene_type": "campus_public_space",
+      "status": "planned",
+      "sensor_adapter": "sample",
+      "semantic_focus": "停留密度、活动聚集、夜间可视性"
+    },
+    {
+      "space_id": "dorm_road_crossing",
+      "site_name": "宿舍区路口",
+      "scene_type": "campus_crossing",
+      "status": "planned",
+      "sensor_adapter": "sample",
+      "semantic_focus": "电动车、人车混行、夜间通行风险"
+    }
+  ]
+}

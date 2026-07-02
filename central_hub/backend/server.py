@@ -27,12 +27,13 @@ from enum import Enum
 from urllib.error import HTTPError, URLError
 from urllib.request import Request as UrlRequest, urlopen
 
-from flask import Flask, request, jsonify, send_from_directory, redirect
+from flask import Flask, request, jsonify, send_file, send_from_directory, redirect
 from flask_cors import CORS
 from flask_sock import Sock
 
 from abc_square_client import ABCSquareAPIError, ABCSquareClient, load_abc_square_config
 from agent_planner import AgentPlanner, SCENARIO_DEFINITIONS
+from campus_command_arbiter import CampusCommandArbiter
 from scene_command_policy import (
     MICRO_SCENE_ID,
     micro_scene_risk_level,
@@ -73,6 +74,9 @@ PLATFORM_REGISTRY_PATH = DATA_DIR / "platform_registry.json"
 GENERATED_MEDIA_DIR = DATA_DIR / "generated_media"
 AGENT_MEMORY_PATH = DATA_DIR / "zhichang_tongyu_agent_memory.jsonl"
 AGENT_IO_REGISTRY_DIR = DATA_DIR / "agent_io_registry"
+CAMPUS_SITES_PATH = DATA_DIR / "dingxiang_campus_sites.json"
+LEARNING_SCORECARD_PATH = DATA_DIR / "dingxiang_learning_scorecard.json"
+MICRO_SCENE_CACHE_DIR = ROOT_DIR / "tools" / "micro_scene_sensor" / "cache"
 
 
 def load_json_file(path: Path, fallback: Dict) -> Dict:
@@ -104,6 +108,100 @@ PLATFORM_REGISTRY = load_json_file(
     PLATFORM_REGISTRY_PATH,
     {"schema_version": "platform-registry-fallback", "platforms": [], "watchlist": [], "excluded": []},
 )
+
+CAMPUS_SITES = load_json_file(
+    CAMPUS_SITES_PATH,
+    {"schema_version": "dingxiang_campus_sites.v1", "sites": []},
+)
+
+DEFAULT_LEARNING_SCORECARD = {
+    "schema_version": "dingxiang_learning_scorecard.v1",
+    "metrics": {
+        "total_frames": 0,
+        "high_risk_frames": 0,
+        "commands_generated": 0,
+        "commands_approved": 0,
+        "commands_suppressed": 0,
+        "acks_received": 0,
+        "ack_success": 0,
+        "ack_failed": 0,
+        "acks_unmatched": 0,
+        "duplicate_commands_suppressed": 0,
+        "operator_notice_count": 0,
+        "false_positive_reports": 0,
+        "missed_risk_reports": 0,
+    },
+    "derived": {
+        "ack_success_rate": 0,
+        "duplicate_command_rate": 0,
+        "command_per_high_risk_frame": 0,
+    },
+    "recent_events": [],
+}
+
+learning_scorecard = load_json_file(LEARNING_SCORECARD_PATH, DEFAULT_LEARNING_SCORECARD)
+
+
+def _recompute_learning_derived() -> None:
+    metrics = learning_scorecard.setdefault("metrics", {})
+    derived = learning_scorecard.setdefault("derived", {})
+    acks_received = int(metrics.get("acks_received") or 0)
+    commands_generated = int(metrics.get("commands_generated") or 0)
+    high_risk_frames = int(metrics.get("high_risk_frames") or 0)
+    derived["ack_success_rate"] = round((int(metrics.get("ack_success") or 0) / acks_received), 4) if acks_received else 0
+    derived["duplicate_command_rate"] = round((int(metrics.get("duplicate_commands_suppressed") or 0) / commands_generated), 4) if commands_generated else 0
+    derived["command_per_high_risk_frame"] = round((int(metrics.get("commands_approved") or 0) / high_risk_frames), 4) if high_risk_frames else 0
+
+
+def _save_learning_scorecard() -> None:
+    try:
+        LEARNING_SCORECARD_PATH.write_text(json.dumps(learning_scorecard, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("Could not save learning scorecard: %s", exc)
+
+
+def record_learning_event(event_type: str, payload: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    payload = dict(payload or {})
+    metrics = learning_scorecard.setdefault("metrics", {})
+    recent_events = learning_scorecard.setdefault("recent_events", [])
+
+    def add(key: str, delta: int = 1) -> None:
+        metrics[key] = int(metrics.get(key) or 0) + delta
+
+    if event_type == "scene_frame_ingested":
+        add("total_frames")
+        if str(payload.get("risk_level") or "").lower() == "high":
+            add("high_risk_frames")
+    elif event_type == "commands_generated":
+        add("commands_generated", int(payload.get("count") or 0))
+    elif event_type == "commands_approved":
+        add("commands_approved", int(payload.get("count") or 0))
+        add("operator_notice_count", int(payload.get("operator_notice_count") or 0))
+    elif event_type == "commands_suppressed":
+        count = int(payload.get("count") or 0)
+        add("commands_suppressed", count)
+        add("duplicate_commands_suppressed", int(payload.get("duplicate_count") or 0))
+    elif event_type == "ack_received":
+        add("acks_received")
+        status = str(payload.get("status") or "").lower()
+        if status == "ok":
+            add("ack_success")
+        elif status in {"failed", "blocked", "timeout", "error"}:
+            add("ack_failed")
+    elif event_type == "ack_unmatched":
+        add("acks_received")
+        add("acks_unmatched")
+
+    event = {
+        "event_type": event_type,
+        "payload": payload,
+        "recorded_at": now_cst_ms() if "now_cst_ms" in globals() else datetime.now(CST).isoformat(),
+    }
+    recent_events.append(event)
+    del recent_events[:-80]
+    _recompute_learning_derived()
+    _save_learning_scorecard()
+    return event
 
 PROJECT_PROGRESS = {
     "positioning": "Human-Agent-Site Collaborative Platform",
@@ -471,6 +569,7 @@ EVENT_BLOCK_LAYER_ENABLED = False
 agent_memory_store: List[Dict] = load_jsonl_file(AGENT_MEMORY_PATH)
 agent_planner = AgentPlanner(ROOT_DIR)
 zhichang_hermes = ZhichangHermesRuntime(ROOT_DIR)
+campus_command_arbiter = CampusCommandArbiter()
 
 
 def rule_summaries() -> List[Dict]:
@@ -1206,6 +1305,16 @@ def record_direct_dispatch_ack(command: Dict[str, Any], dispatch_result: Dict[st
     command["latest_device_ack"] = ack
     memory_record = record_ack_memory(ack, command, ack_kind="device_ack")
     zhichang_hermes.record_ack(ack, command, memory_record, ack_kind="device_ack")
+    record_learning_event(
+        "ack_received",
+        {
+            "message_id": ack.get("message_id"),
+            "target_id": ack.get("target_id"),
+            "status": ack.get("status"),
+            "stage": ack.get("stage"),
+            "source": "direct_http",
+        },
+    )
     if ack["target_id"] in connected_devices:
         connected_devices[ack["target_id"]]["last_seen"] = datetime.now(CST).isoformat()
         connected_devices[ack["target_id"]]["status"] = ack["status"]
@@ -1257,6 +1366,14 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
     world_state = update_world_state(frame_dict, context)
     event_block = record_event_block_candidate(frame_dict, world_state)
     context["world_state"] = world_state
+    record_learning_event(
+        "scene_frame_ingested",
+        {
+            "space_id": space_id,
+            "frame_id": frame.frame_id,
+            "risk_level": (world_state.get("safety") or {}).get("risk_level"),
+        },
+    )
     agent_mode = decide_agent_mode(frame_dict, world_state, context)
     context_window = {
         "latest_scene_frame_id": ((context.get("latest_scene") or {}).get("frame_id")),
@@ -1320,7 +1437,7 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
                 scenario_id = "observe_only"
                 planned_commands = []
     planner_decision["commands"] = planned_commands
-    commands = [
+    candidate_commands = [
         materialize_agent_command(
             planned,
             run_id=run_id,
@@ -1331,6 +1448,44 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
         )
         for index, planned in enumerate(planned_commands, start=1)
     ]
+    record_learning_event(
+        "commands_generated",
+        {
+            "space_id": space_id,
+            "frame_id": frame.frame_id,
+            "count": len(candidate_commands),
+        },
+    )
+    arbiter_result = campus_command_arbiter.arbitrate(
+        candidate_commands,
+        command_history=command_history,
+        world_state=world_state,
+    )
+    commands = arbiter_result["approved_commands"]
+    suppressed_commands = arbiter_result["suppressed_commands"]
+    record_learning_event(
+        "commands_approved",
+        {
+            "space_id": space_id,
+            "frame_id": frame.frame_id,
+            "count": len(commands),
+            "operator_notice_count": sum(
+                1
+                for command in commands
+                if command.get("target_id") == "virtual_operator_notice"
+                and ((command.get("command") or {}).get("type") == "notify")
+            ),
+        },
+    )
+    record_learning_event(
+        "commands_suppressed",
+        {
+            "space_id": space_id,
+            "frame_id": frame.frame_id,
+            "count": len(suppressed_commands),
+            "duplicate_count": sum(1 for command in suppressed_commands if command.get("reason") == "duplicate_within_cooldown"),
+        },
+    )
     if commands:
         command_history.extend(commands)
     dispatch_results = [maybe_dispatch_direct_http(command) for command in commands]
@@ -1359,6 +1514,8 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
         "planner_warning": planner_decision.get("planner_warning"),
         "command_validation_errors": planner_decision.get("command_validation_errors"),
         "validator_fallback": planner_decision.get("validator_fallback"),
+        "arbiter": arbiter_result["decision"],
+        "suppressed_commands": suppressed_commands,
     }
     agent_run_store[run_id] = agent_run
     context = get_agent_context(space_id)
@@ -1374,7 +1531,10 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
         "agent_mode": agent_mode,
         "event_block": event_block,
         "command_count": len(commands),
+        "candidate_command_count": len(candidate_commands),
         "commands": commands,
+        "suppressed_commands": suppressed_commands,
+        "arbiter_decision": arbiter_result["decision"],
         "dispatch_results": dispatch_results,
         "direct_ack_records": direct_ack_records,
         "next_api": "GET /api/commands/history and POST /api/robot/ack or /api/device/ack for feedback",
@@ -2139,6 +2299,66 @@ def get_world_state_route(space_id: str):
     return jsonify({"space_id": space_id, "world_state": state})
 
 
+@app.route("/api/dingxiang/sites", methods=["GET"])
+def get_dingxiang_sites_route():
+    sites = []
+    for site in CAMPUS_SITES.get("sites", []):
+        space_id = site.get("space_id")
+        state = world_state_store.get(space_id) or {}
+        safety = state.get("safety") or {}
+        commands = [command for command in command_history if command.get("space_id") == space_id]
+        site_summary = dict(site)
+        site_summary.update({
+            "world_state_summary": state.get("summary") or "",
+            "risk_level": safety.get("risk_level") or "unknown",
+            "updated_at": state.get("updated_at"),
+            "recent_command_count": len(commands[-20:]),
+            "latest_frame_id": state.get("latest_frame_id"),
+            "active_scene_id": state.get("active_scene_id"),
+        })
+        sites.append(site_summary)
+    return jsonify({
+        "schema_version": CAMPUS_SITES.get("schema_version", "dingxiang_campus_sites.v1"),
+        "sites": sites,
+        "count": len(sites),
+    })
+
+
+@app.route("/api/campus/arbiter/status", methods=["GET"])
+def get_campus_arbiter_status_route():
+    return jsonify(campus_command_arbiter.status())
+
+
+@app.route("/api/dingxiang/learning-scorecard", methods=["GET"])
+def get_dingxiang_learning_scorecard_route():
+    _recompute_learning_derived()
+    return jsonify(learning_scorecard)
+
+
+@app.route("/api/micro-scene/frame/<space_id>", methods=["GET"])
+def get_micro_scene_frame_route(space_id: str):
+    state = world_state_store.get(space_id)
+    if not state:
+        return jsonify({"error": "space not found", "space_id": space_id}), 404
+    source_image_path = None
+    for ref in reversed(state.get("terminal_refs") or []):
+        if isinstance(ref, Mapping) and ref.get("source_image_path"):
+            source_image_path = ref.get("source_image_path")
+            break
+    if not source_image_path:
+        return jsonify({"error": "source image path not found", "space_id": space_id}), 404
+
+    cache_root = MICRO_SCENE_CACHE_DIR.resolve()
+    image_path = Path(str(source_image_path)).expanduser().resolve()
+    try:
+        image_path.relative_to(cache_root)
+    except ValueError:
+        return jsonify({"error": "source image path is outside allowed cache directory", "space_id": space_id}), 403
+    if not image_path.exists() or not image_path.is_file():
+        return jsonify({"error": "source image not found", "space_id": space_id}), 404
+    return send_file(image_path, mimetype="image/jpeg")
+
+
 @app.route("/api/agent/event-blocks", methods=["GET"])
 def get_event_blocks_route():
     limit = max(1, min(request.args.get("limit", 50, type=int), 200))
@@ -2645,8 +2865,38 @@ def ingest_device_ack():
             command["latest_device_ack"] = ack
             matched_command = command
             break
+    if not matched_command:
+        ack["unmatched"] = True
+        record_learning_event(
+            "ack_unmatched",
+            {
+                "message_id": ack.get("message_id"),
+                "target_id": ack.get("target_id"),
+                "status": ack.get("status"),
+                "stage": ack.get("stage"),
+                "source": "api_device_ack",
+            },
+        )
+        event_stream.append({"type": "device_ack_unmatched", "result": ack, "time_ms": int(time.time() * 1000)})
+        broadcast("device_ack", ack)
+        return jsonify({
+            "ok": False,
+            "status": "received_unmatched",
+            "ack": ack,
+            "error": "message_id did not match command_history",
+        })
     memory_record = record_ack_memory(ack, matched_command, ack_kind="device_ack")
     zhichang_hermes.record_ack(ack, matched_command, memory_record, ack_kind="device_ack")
+    record_learning_event(
+        "ack_received",
+        {
+            "message_id": ack.get("message_id"),
+            "target_id": ack.get("target_id"),
+            "status": ack.get("status"),
+            "stage": ack.get("stage"),
+            "source": "api_device_ack",
+        },
+    )
     if target_id in connected_devices:
         connected_devices[target_id]["last_seen"] = datetime.now(CST).isoformat()
         connected_devices[target_id]["status"] = ack["status"]
@@ -2696,6 +2946,16 @@ def ingest_robot_ack():
             break
     memory_record = record_ack_memory(ack, matched_command, ack_kind="robot_ack")
     zhichang_hermes.record_ack(ack, matched_command, memory_record, ack_kind="robot_ack")
+    record_learning_event(
+        "ack_received",
+        {
+            "message_id": ack.get("message_id"),
+            "target_id": ack.get("target_id"),
+            "status": ack.get("status"),
+            "stage": ack.get("stage"),
+            "source": "api_robot_ack",
+        },
+    )
     event_stream.append({"type": "robot_ack", "result": ack, "memory_record": memory_record, "time_ms": int(time.time() * 1000)})
     broadcast("robot_ack", ack)
     return jsonify({"status": "received", "ack": ack, "memory_record": memory_record})

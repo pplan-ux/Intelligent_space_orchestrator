@@ -37,7 +37,7 @@
         <p>丁香智场 · 校园微场地实时建议中枢</p>
         <h2>校园场景</h2>
       </div>
-      <div class="campus-scene-list" aria-label="campus scenes">
+      <div id="campusSceneList" class="campus-scene-list" aria-label="campus scenes">
         <button type="button" class="campus-scene overview active">
           <strong>校园总览</strong>
           <span>campus overview</span>
@@ -66,8 +66,8 @@
       <section class="arbiter-card">
         <p>Campus Command Arbiter</p>
         <h3>校园命令仲裁</h3>
-        <dl>
-          <div><dt>当前模式</dt><dd>single-scene mode</dd></div>
+        <dl id="arbiterStatusBody">
+          <div><dt>当前模式</dt><dd>loading</dd></div>
           <div><dt>当前生效场景</dt><dd>demo_campus_gate_stop</dd></div>
         </dl>
         <div class="arbiter-tags">
@@ -77,6 +77,14 @@
           <span>resource lock</span>
           <span>operator approval</span>
         </div>
+      </section>
+      <section class="arbiter-card">
+        <p>Learning Scorecard</p>
+        <h3>学习评估</h3>
+        <dl id="learningScorecardBody">
+          <div><dt>frames</dt><dd>0</dd></div>
+          <div><dt>approved</dt><dd>0</dd></div>
+        </dl>
       </section>
     </aside>
 
@@ -96,6 +104,9 @@
             <h3>最新传感器帧</h3>
           </div>
           <span id="sensorUpdatedAt" class="mini-badge">waiting</span>
+        </div>
+        <div class="frame-preview">
+          <img id="framePreviewImage" alt="latest micro-scene frame preview">
         </div>
         <div id="sensorFrameBody" class="frame-grid"></div>
       </section>

@@ -9,6 +9,8 @@ from typing import Any, Dict, List
 
 CST = timezone(timedelta(hours=8))
 SPACE_ID = "demo_campus_gate_stop"
+SITE_NAME = "校门口候车点"
+SCENE_TYPE = "campus_gate_or_transit_stop"
 SOURCE_ID = "micro_scene_sensor"
 
 
@@ -92,6 +94,9 @@ def build_scene_frame(
     *,
     source_type: str,
     sensor_adapter: str,
+    space_id: str = SPACE_ID,
+    site_name: str = SITE_NAME,
+    scene_type: str = SCENE_TYPE,
 ) -> Dict[str, Any]:
     """Convert analysis into the current Hub's SceneSemanticFrame payload."""
 
@@ -114,6 +119,8 @@ def build_scene_frame(
         "traffic",
         "pedestrian",
         "vehicle",
+        space_id,
+        scene_type,
         f"pedestrian:{pedestrian_level}",
         f"pedestrian_level:{pedestrian_level}",
         f"vehicle:{vehicle_level}",
@@ -127,7 +134,7 @@ def build_scene_frame(
 
     summary = (
         f"Micro-scene sensor observed {pedestrians} pedestrians and {vehicles} vehicles "
-        f"near a campus gate transit-stop point."
+        f"near {site_name}."
     )
 
     return {
@@ -137,16 +144,16 @@ def build_scene_frame(
         "frame_id": f"ssf_micro_scene_{int(time.time() * 1000)}",
         "timestamp": _now_cst(),
         "source_id": SOURCE_ID,
-        "space_id": SPACE_ID,
+        "space_id": space_id,
         "time_window": {"aggregation": "single_image_frame", "duration_sec": 0},
         "scene": {
             "situation_id": "micro_scene_campus_gate_transit_stop",
             "summary": summary,
             "intent_hint": "micro_scene_observe",
             "tags": semantic_tags,
-            "scene_type": "campus_gate_or_transit_stop",
-            "site_id": SPACE_ID,
-            "site_name": "丁香智场示例点位：校园门口候车点",
+            "scene_type": scene_type,
+            "site_id": space_id,
+            "site_name": site_name,
             "protocol_alias": "scene.semantic.frame",
         },
         "semantics": {
@@ -163,7 +170,7 @@ def build_scene_frame(
         "entities": _aggregate_entities(detected),
         "events": _events(vehicles, crossing_conflict_risk, queue_pressure, bus_presence),
         "affordances": [
-            {"action": "observe_micro_scene", "target_zone": SPACE_ID},
+            {"action": "observe_micro_scene", "target_zone": space_id},
             {"action": "raise_operator_attention", "risk_level": risk_level},
         ],
         "safety": {

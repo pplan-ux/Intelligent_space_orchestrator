@@ -33,6 +33,18 @@ python -m tools.micro_scene_sensor.run_sensor_once --source sample --hub http://
 python -m tools.micro_scene_sensor.run_sensor_once --source sample --profile high_conflict --hub http://127.0.0.1:8798
 ```
 
+指定校园点位：
+
+```bash
+python -m tools.micro_scene_sensor.run_sensor_once \
+  --source sample \
+  --profile high_conflict \
+  --space-id shuttle_bus_stop \
+  --site-name 校园巴士站 \
+  --scene-type campus_shuttle_stop \
+  --hub http://127.0.0.1:8798
+```
+
 可用 profile：
 
 - `detected`：使用 YOLO/fallback 实际分析结果。
