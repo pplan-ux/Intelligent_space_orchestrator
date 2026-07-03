@@ -25,6 +25,7 @@ from scene_command_policy import (
     ALLOWED_TARGET_TYPES,
     MICRO_SCENE_ID,
     MICRO_SCENE_TRIGGER_TAGS,
+    micro_scene_command_profile,
     micro_scene_risk_level,
     should_plan_micro_scene,
     validate_planned_commands,
@@ -405,7 +406,8 @@ class AgentPlanner:
             "请只返回一个 JSON 对象，不要 Markdown。"
             "JSON schema: {scenario_id, situation, intent, confidence, priority, "
             "public_reasoning_trace: [{stage,label,output}], commands:[{target_id,target_type,command:{type,params},routing?,ack_required?,timeout_ms?}]}. "
-            "微场景每个 command.params 必须包含 reason、priority、source_frame_id。"
+            "微场景每个 command.params 必须包含 reason、priority、source_frame_id、risk_phase、state_signature、scene_stage_transition。"
+            "state_change 模式下，只有首次观察或风险/状态阶段变化才应生成新命令；状态未变应观察等待。"
             "public_reasoning_trace 是面向展示的简短可解释轨迹，不要输出私密思维链。"
             "机器人命令优先使用 g1.unitree_sdk_sequence，且必须先 SafetyGuard.CheckPreconditions，再执行 speak/运动/工具，最后 FeedbackAdapter.ReportReady。"
             "安全约束默认 dry_run=true, speed_limit_mps<=0.25, min_human_distance_m>=0.8。"
@@ -681,18 +683,45 @@ class AgentPlanner:
 
     def _micro_scene_plan(self, frame: Mapping[str, Any]) -> Dict[str, Any]:
         risk_level = micro_scene_risk_level(frame)
+        command_profile = micro_scene_command_profile(frame)
         source_frame_id = str(frame.get("frame_id") or "")
         task_id = f"micro_scene_{int(time.time() * 1000)}"
         semantics = frame.get("semantics") if isinstance(frame.get("semantics"), Mapping) else {}
+        fusion = semantics.get("fusion") if isinstance(semantics.get("fusion"), Mapping) else {}
         reason = (
             f"crossing_conflict_risk={semantics.get('crossing_conflict_risk', 'unknown')}, "
             f"pedestrian_level={semantics.get('pedestrian_level', 'unknown')}, "
             f"vehicle_level={semantics.get('vehicle_level', 'unknown')}, "
-            f"queue_pressure={semantics.get('queue_pressure', 'unknown')}"
+            f"queue_pressure={semantics.get('queue_pressure', 'unknown')}, "
+            f"risk_modifiers={fusion.get('risk_modifiers', [])}, "
+            f"action_intensity={fusion.get('action_intensity', 'normal')}"
         )
 
         commands: List[Dict[str, Any]] = []
-        if risk_level == "medium":
+        if command_profile == "medium_log_operator":
+            commands = [
+                _virtual_command(
+                    "virtual_event_logger",
+                    "virtual_logger",
+                    "log_event",
+                    "雨天叠加候车压力，记录中等微场景融合风险。",
+                    reason,
+                    "medium",
+                    source_frame_id,
+                    task_id,
+                ),
+                _virtual_command(
+                    "virtual_operator_notice",
+                    "virtual_operator",
+                    "notify",
+                    "雨天候车压力上升，建议运营人员关注排队与通行秩序。",
+                    reason,
+                    "medium",
+                    source_frame_id,
+                    task_id,
+                ),
+            ]
+        elif risk_level == "medium":
             commands = [
                 _virtual_command(
                     "virtual_display_board",
@@ -774,7 +803,7 @@ class AgentPlanner:
             "public_reasoning_trace": [
                 {"stage": "L1", "label": "视频语义进入微场景", "output": {"frame_id": source_frame_id, "tags": frame.get("semantic_tags", [])}},
                 {"stage": "L2", "label": "聚合人车状态", "output": dict(semantics)},
-                {"stage": "L3", "label": "风险门控", "output": {"risk_level": risk_level, "reason": reason}},
+                {"stage": "L3", "label": "风险门控", "output": {"risk_level": risk_level, "command_profile": command_profile, "reason": reason}},
                 {"stage": "L4", "label": "虚拟设备等待 ACK", "output": {"command_count": len(validated)}},
             ],
             "commands": validated,

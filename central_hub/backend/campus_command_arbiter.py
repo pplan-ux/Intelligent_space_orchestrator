@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+import json
+import hashlib
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -36,6 +38,14 @@ def _message(command: Mapping[str, Any]) -> str:
     return str(_command_params(command).get("message") or "")
 
 
+def _risk_phase(command: Mapping[str, Any], world_state: Mapping[str, Any]) -> str:
+    return str(_command_params(command).get("risk_phase") or world_state.get("risk_phase") or "").lower()
+
+
+def _state_signature(command: Mapping[str, Any], world_state: Mapping[str, Any]) -> str:
+    return str(_command_params(command).get("state_signature") or world_state.get("state_signature") or "")
+
+
 def _space_id(command: Mapping[str, Any], world_state: Mapping[str, Any]) -> str:
     return str(command.get("space_id") or world_state.get("space_id") or "unknown")
 
@@ -63,6 +73,19 @@ def _recent_history(
     for command in command_history:
         if _timestamp_ms(command) >= cutoff:
             yield command
+
+
+def _intent_hash(command: Mapping[str, Any], world_state: Mapping[str, Any]) -> str:
+    body = {
+        "space_id": _space_id(command, world_state),
+        "target_id": command.get("target_id"),
+        "command_type": _command_type(command),
+        "message": _message(command),
+        "risk_phase": _risk_phase(command, world_state),
+        "state_signature": _state_signature(command, world_state),
+    }
+    raw = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
 class CampusCommandArbiter:
@@ -121,6 +144,8 @@ class CampusCommandArbiter:
             command_type = _command_type(candidate)
             message = _message(candidate)
             candidate["requires_operator_approval"] = bool(candidate.get("requires_operator_approval", False))
+            params["intent_hash"] = _intent_hash(candidate, world_state)
+            candidate["command"] = {"type": command_type, "params": params}
 
             reason = self._suppression_reason(
                 candidate,
@@ -139,6 +164,7 @@ class CampusCommandArbiter:
                 continue
 
             params.setdefault("priority", _priority(candidate))
+            params.setdefault("intent_hash", _intent_hash(candidate, world_state))
             candidate["command"] = {"type": command_type, "params": params}
             resource_locks[lock_key] = candidate
             approved.append(candidate)
@@ -179,6 +205,18 @@ class CampusCommandArbiter:
         target_id = str(command.get("target_id") or "")
         command_type = _command_type(command)
         message = _message(command)
+        state_signature = _state_signature(command, world_state)
+        risk_phase = _risk_phase(command, world_state)
+
+        if state_signature:
+            for previous in reversed(command_history):
+                if _space_id(previous, world_state) != space_id:
+                    continue
+                previous_signature = _state_signature(previous, world_state)
+                previous_phase = _risk_phase(previous, world_state)
+                if previous_signature == state_signature and previous_phase == risk_phase:
+                    return "no_state_change"
+                break
 
         for previous in _recent_history(command_history, now_ms=now_ms, max_age_sec=60):
             if (
@@ -219,5 +257,8 @@ class CampusCommandArbiter:
             "message": params.get("message"),
             "priority": _priority(command),
             "reason": reason,
+            "state_signature": params.get("state_signature"),
+            "risk_phase": params.get("risk_phase"),
+            "intent_hash": params.get("intent_hash"),
             "suppressed_at_ms": int(time.time() * 1000),
         }

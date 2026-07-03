@@ -18,7 +18,9 @@ import time
 import uuid
 import logging
 import re
+import hashlib
 import threading
+import sys
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Any, Mapping, Tuple
@@ -68,7 +70,9 @@ def disable_agent_console_cache(response):
 # WebSocket 客户端列表
 ws_clients: List[Any] = []
 
-ROOT_DIR = Path(__file__).parent.parent.parent
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 DATA_DIR = Path(__file__).parent.parent / "data"
 PLATFORM_REGISTRY_PATH = DATA_DIR / "platform_registry.json"
 GENERATED_MEDIA_DIR = DATA_DIR / "generated_media"
@@ -130,11 +134,18 @@ DEFAULT_LEARNING_SCORECARD = {
         "operator_notice_count": 0,
         "false_positive_reports": 0,
         "missed_risk_reports": 0,
+        "video_frames_processed": 0,
+        "state_changes_detected": 0,
+        "agent_runs_by_state_change": 0,
+        "commands_suppressed_by_no_state_change": 0,
+        "multimodal_frames": 0,
+        "fusion_risk_upgrades": 0,
     },
     "derived": {
         "ack_success_rate": 0,
         "duplicate_command_rate": 0,
         "command_per_high_risk_frame": 0,
+        "state_change_rate": 0,
     },
     "recent_events": [],
 }
@@ -148,9 +159,11 @@ def _recompute_learning_derived() -> None:
     acks_received = int(metrics.get("acks_received") or 0)
     commands_generated = int(metrics.get("commands_generated") or 0)
     high_risk_frames = int(metrics.get("high_risk_frames") or 0)
+    video_frames_processed = int(metrics.get("video_frames_processed") or 0)
     derived["ack_success_rate"] = round((int(metrics.get("ack_success") or 0) / acks_received), 4) if acks_received else 0
     derived["duplicate_command_rate"] = round((int(metrics.get("duplicate_commands_suppressed") or 0) / commands_generated), 4) if commands_generated else 0
     derived["command_per_high_risk_frame"] = round((int(metrics.get("commands_approved") or 0) / high_risk_frames), 4) if high_risk_frames else 0
+    derived["state_change_rate"] = round((int(metrics.get("state_changes_detected") or 0) / video_frames_processed), 4) if video_frames_processed else 0
 
 
 def _save_learning_scorecard() -> None:
@@ -181,6 +194,7 @@ def record_learning_event(event_type: str, payload: Optional[Mapping[str, Any]] 
         count = int(payload.get("count") or 0)
         add("commands_suppressed", count)
         add("duplicate_commands_suppressed", int(payload.get("duplicate_count") or 0))
+        add("commands_suppressed_by_no_state_change", int(payload.get("no_state_change_count") or 0))
     elif event_type == "ack_received":
         add("acks_received")
         status = str(payload.get("status") or "").lower()
@@ -191,6 +205,18 @@ def record_learning_event(event_type: str, payload: Optional[Mapping[str, Any]] 
     elif event_type == "ack_unmatched":
         add("acks_received")
         add("acks_unmatched")
+    elif event_type == "video_frame_ingested":
+        add("video_frames_processed")
+    elif event_type == "state_changed":
+        add("state_changes_detected")
+    elif event_type == "agent_triggered_state_change":
+        add("agent_runs_by_state_change")
+    elif event_type == "no_state_change_suppressed":
+        add("commands_suppressed_by_no_state_change")
+    elif event_type == "multimodal_frame_ingested":
+        add("multimodal_frames")
+    elif event_type == "fusion_risk_upgrade":
+        add("fusion_risk_upgrades")
 
     event = {
         "event_type": event_type,
@@ -570,6 +596,8 @@ agent_memory_store: List[Dict] = load_jsonl_file(AGENT_MEMORY_PATH)
 agent_planner = AgentPlanner(ROOT_DIR)
 zhichang_hermes = ZhichangHermesRuntime(ROOT_DIR)
 campus_command_arbiter = CampusCommandArbiter()
+video_session_store: Dict[str, Dict[str, Any]] = {}
+video_session_lock = threading.Lock()
 
 
 def rule_summaries() -> List[Dict]:
@@ -865,18 +893,32 @@ def _scene_text_blob(frame: Mapping[str, Any]) -> str:
 
 
 def _is_feedback_frame(frame: Mapping[str, Any]) -> bool:
-    text = _scene_text_blob(frame)
+    scene = frame.get("scene") or {}
+    raw_refs = frame.get("raw_refs") or []
+    raw_ref_sources = [
+        str(ref.get("source") or ref.get("source_id") or "").lower()
+        for ref in raw_refs
+        if isinstance(ref, Mapping)
+    ]
+    explicit_parts = [
+        scene.get("situation_id"),
+        scene.get("intent_hint"),
+        scene.get("phase"),
+        scene.get("stage"),
+        frame.get("source_id"),
+        frame.get("frame_type"),
+        frame.get("semantic_tags"),
+        raw_ref_sources,
+    ]
+    text = " ".join(json.dumps(part, ensure_ascii=False, default=str) for part in explicit_parts if part).lower()
     return any(token in text for token in [
         "feedback",
         "ack",
         "confirmed",
-        "balanced",
-        "effect",
         "mood_neutral",
         "mood_bright",
         "反馈",
         "确认",
-        "回落",
     ])
 
 
@@ -913,6 +955,68 @@ def record_event_block_candidate(frame: Mapping[str, Any], world_state: Mapping[
     return event_block
 
 
+RISK_PHASE_RANK = {"low": 1, "medium": 2, "high": 3}
+
+
+def _risk_phase_from_frame(frame: Mapping[str, Any]) -> str:
+    safety = frame.get("safety") if isinstance(frame.get("safety"), Mapping) else {}
+    semantics = frame.get("semantics") if isinstance(frame.get("semantics"), Mapping) else {}
+    fusion = semantics.get("fusion") if isinstance(semantics.get("fusion"), Mapping) else {}
+    candidates = [
+        str(safety.get("risk_level") or "low").lower(),
+        str(semantics.get("crossing_conflict_risk") or "low").lower(),
+        str(semantics.get("queue_pressure") or "low").lower(),
+        str(fusion.get("risk_phase") or "low").lower(),
+    ]
+    if "high" in candidates:
+        return "high"
+    if "medium" in candidates:
+        return "medium"
+    return "low"
+
+
+def _state_signature_fields(frame: Mapping[str, Any]) -> Dict[str, Any]:
+    semantics = frame.get("semantics") if isinstance(frame.get("semantics"), Mapping) else {}
+    safety = frame.get("safety") if isinstance(frame.get("safety"), Mapping) else {}
+    scene = frame.get("scene") if isinstance(frame.get("scene"), Mapping) else {}
+    weather = semantics.get("weather") if isinstance(semantics.get("weather"), Mapping) else {}
+    environment = semantics.get("environment") if isinstance(semantics.get("environment"), Mapping) else {}
+    occupancy = semantics.get("occupancy") if isinstance(semantics.get("occupancy"), Mapping) else {}
+    fusion = semantics.get("fusion") if isinstance(semantics.get("fusion"), Mapping) else {}
+    return {
+        "space_id": frame.get("space_id") or scene.get("site_id") or "unknown",
+        "risk_level": str(safety.get("risk_level") or "low").lower(),
+        "crossing_conflict_risk": str(semantics.get("crossing_conflict_risk") or "low").lower(),
+        "pedestrian_level": str(semantics.get("pedestrian_level") or "none").lower(),
+        "vehicle_level": str(semantics.get("vehicle_level") or "none").lower(),
+        "queue_pressure": str(semantics.get("queue_pressure") or "low").lower(),
+        "bus_presence": bool(semantics.get("bus_presence")),
+        "visibility_condition": str(semantics.get("visibility_condition") or "unknown").lower(),
+        "scene_type": str(scene.get("scene_type") or "").lower(),
+        "weather_condition": str(weather.get("condition") or "").lower(),
+        "thermal_comfort": str(environment.get("thermal_comfort") or "").lower(),
+        "wifi_people_count": occupancy.get("wifi_people_count"),
+        "risk_modifiers": list(fusion.get("risk_modifiers") or []),
+    }
+
+
+def _state_signature(fields: Mapping[str, Any]) -> str:
+    raw = json.dumps(fields, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return "state_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _scene_stage_transition(previous_phase: Optional[str], current_phase: str, state_changed: bool) -> str:
+    previous = str(previous_phase or "").lower()
+    current = str(current_phase or "low").lower()
+    if not previous:
+        return f"initial_to_{current}"
+    if previous == current and not state_changed:
+        return "unchanged"
+    if previous == current:
+        return f"{current}_state_changed"
+    return f"{previous}_to_{current}"
+
+
 def update_world_state(frame: Dict[str, Any], context: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     context = context or {}
     space_id = frame.get("space_id") or "unknown"
@@ -921,13 +1025,43 @@ def update_world_state(frame: Dict[str, Any], context: Optional[Mapping[str, Any
     active_scene_id = _infer_scene_id(frame)
     frame_ids = (previous.get("recent_frame_ids") or []) + [frame.get("frame_id")]
     raw_refs = frame.get("raw_refs") or []
+    now = now_cst_ms()
+    signature_fields = _state_signature_fields(frame)
+    risk_phase = _risk_phase_from_frame(frame)
+    state_signature = _state_signature(signature_fields)
+    previous_state_signature = previous.get("state_signature")
+    previous_risk_phase = previous.get("risk_phase")
+    state_changed = state_signature != previous_state_signature
+    scene_stage_transition = _scene_stage_transition(previous_risk_phase, risk_phase, state_changed)
+    last_state_change_at = now if state_changed else previous.get("last_state_change_at")
+    semantics = frame.setdefault("semantics", {})
+    if isinstance(semantics, dict):
+        fusion = semantics.setdefault("fusion", {})
+        if isinstance(fusion, dict):
+            fusion.update({
+                "risk_phase": risk_phase,
+                "state_signature": state_signature,
+                "previous_state_signature": previous_state_signature,
+                "state_changed": state_changed,
+                "scene_stage_transition": scene_stage_transition,
+                "risk_modifiers": fusion.get("risk_modifiers") or [],
+            })
     world_state = {
         "schema_version": "zhichang_tongyu_world_state.v1",
         "space_id": space_id,
         "episode_id": previous.get("episode_id") or f"episode_{space_id}_{int(time.time()*1000)}",
-        "updated_at": now_cst_ms(),
+        "updated_at": now,
         "active_scene_id": active_scene_id,
         "scene_phase": "feedback" if _is_feedback_frame(frame) else "perception",
+        "risk_phase": risk_phase,
+        "state_signature": state_signature,
+        "state_signature_fields": signature_fields,
+        "previous_state_signature": previous_state_signature,
+        "previous_risk_phase": previous_risk_phase,
+        "state_changed": state_changed,
+        "scene_stage_transition": scene_stage_transition,
+        "last_state_change_at": last_state_change_at,
+        "last_agent_triggered_signature": previous.get("last_agent_triggered_signature"),
         "summary": scene.get("summary") or previous.get("summary") or "",
         "intent_hint": scene.get("intent_hint") or "",
         "semantic_tags": frame.get("semantic_tags") or [],
@@ -991,6 +1125,19 @@ def should_skip_agent_from_runtime_hints(frame: Mapping[str, Any]) -> Tuple[bool
         if frame_number <= 0 or frame_number % every_n != 0:
             return True, f"waiting_for_every_{every_n}_frame"
     return False, ""
+
+
+def should_skip_agent_for_state_change(frame: Mapping[str, Any], world_state: Mapping[str, Any]) -> Tuple[bool, str]:
+    hints = frame.get("runtime_hints") or {}
+    if not isinstance(hints, Mapping):
+        return False, ""
+    if str(hints.get("agent_mode") or "").strip().lower() != "state_change":
+        return False, ""
+    if not world_state.get("previous_state_signature"):
+        return False, "first_state_signature"
+    if world_state.get("state_changed") is True:
+        return False, str(world_state.get("scene_stage_transition") or "state_changed")
+    return True, "no_state_change"
 
 
 def decide_agent_mode(frame: Mapping[str, Any], world_state: Mapping[str, Any], context: Mapping[str, Any]) -> Dict[str, Any]:
@@ -1228,6 +1375,29 @@ def materialize_agent_command(
     return cmd_dict
 
 
+def attach_state_context_to_command(command: Dict[str, Any], world_state: Mapping[str, Any]) -> Dict[str, Any]:
+    body = command.setdefault("command", {})
+    params = body.setdefault("params", {})
+    if not isinstance(params, dict):
+        params = {}
+        body["params"] = params
+    params.setdefault("risk_phase", world_state.get("risk_phase"))
+    params.setdefault("state_signature", world_state.get("state_signature"))
+    params.setdefault("scene_stage_transition", world_state.get("scene_stage_transition") or "unchanged")
+    reason = str(params.get("reason") or "").strip()
+    transition = str(params.get("scene_stage_transition") or "unchanged")
+    if transition == "unchanged":
+        suffix = "状态未变化，不应生成新命令。"
+    elif transition.startswith("initial_to_"):
+        suffix = f"首次检测到 {world_state.get('risk_phase')} 风险阶段。"
+    elif "_to_" in transition:
+        suffix = f"风险阶段变化：{transition}。"
+    else:
+        suffix = f"状态变化：{transition}。"
+    params["reason"] = f"{reason} {suffix}".strip() if reason else suffix
+    return command
+
+
 def maybe_dispatch_direct_http(command: Dict[str, Any]) -> Dict[str, Any]:
     direct_http = ((command.get("routing") or {}).get("direct_http"))
     if not direct_http:
@@ -1406,6 +1576,56 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
     world_state = update_world_state(frame_dict, context)
     event_block = record_event_block_candidate(frame_dict, world_state)
     context["world_state"] = world_state
+    runtime_hints = frame_dict.get("runtime_hints") or {}
+    if runtime_hints.get("video_playback"):
+        record_learning_event(
+            "video_frame_ingested",
+            {
+                "space_id": space_id,
+                "frame_id": frame.frame_id,
+                "frame_index": runtime_hints.get("frame_index"),
+                "frame_count": runtime_hints.get("frame_count"),
+                "video_name": runtime_hints.get("video_name"),
+            },
+        )
+    semantics = frame_dict.get("semantics") if isinstance(frame_dict.get("semantics"), Mapping) else {}
+    weather = semantics.get("weather") if isinstance(semantics.get("weather"), Mapping) else {}
+    environment = semantics.get("environment") if isinstance(semantics.get("environment"), Mapping) else {}
+    occupancy = semantics.get("occupancy") if isinstance(semantics.get("occupancy"), Mapping) else {}
+    fusion = semantics.get("fusion") if isinstance(semantics.get("fusion"), Mapping) else {}
+    if weather or environment or occupancy:
+        record_learning_event(
+            "multimodal_frame_ingested",
+            {
+                "space_id": space_id,
+                "frame_id": frame.frame_id,
+                "weather_condition": weather.get("condition"),
+                "thermal_comfort": environment.get("thermal_comfort"),
+                "wifi_people_count": occupancy.get("wifi_people_count"),
+                "risk_modifiers": fusion.get("risk_modifiers") or [],
+            },
+        )
+    if fusion.get("action_intensity") in {"moderate", "elevated"} and fusion.get("risk_modifiers"):
+        record_learning_event(
+            "fusion_risk_upgrade",
+            {
+                "space_id": space_id,
+                "frame_id": frame.frame_id,
+                "action_intensity": fusion.get("action_intensity"),
+                "risk_modifiers": fusion.get("risk_modifiers") or [],
+            },
+        )
+    if world_state.get("state_changed") is True:
+        record_learning_event(
+            "state_changed",
+            {
+                "space_id": space_id,
+                "frame_id": frame.frame_id,
+                "risk_phase": world_state.get("risk_phase"),
+                "state_signature": world_state.get("state_signature"),
+                "scene_stage_transition": world_state.get("scene_stage_transition"),
+            },
+        )
     record_learning_event(
         "scene_frame_ingested",
         {
@@ -1414,7 +1634,39 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
             "risk_level": (world_state.get("safety") or {}).get("risk_level"),
         },
     )
-    skip_agent, skip_reason = should_skip_agent_from_runtime_hints(frame_dict)
+    state_change_mode = str(runtime_hints.get("agent_mode") or "").strip().lower() == "state_change"
+    state_skip_agent, state_skip_reason = should_skip_agent_for_state_change(frame_dict, world_state)
+    if state_skip_agent:
+        skip_agent, skip_reason = True, state_skip_reason
+        runtime_hints["skip_llm"] = True
+        runtime_hints["skip_reason"] = state_skip_reason
+        world_state["runtime_hints"] = runtime_hints
+        world_state_store[space_id] = world_state
+        record_learning_event(
+            "no_state_change_suppressed",
+            {
+                "space_id": space_id,
+                "frame_id": frame.frame_id,
+                "risk_phase": world_state.get("risk_phase"),
+                "state_signature": world_state.get("state_signature"),
+            },
+        )
+    else:
+        skip_agent, skip_reason = should_skip_agent_from_runtime_hints(frame_dict)
+        if state_change_mode and not skip_agent:
+            world_state["last_agent_triggered_signature"] = world_state.get("state_signature")
+            world_state_store[space_id] = world_state
+            record_learning_event(
+                "agent_triggered_state_change",
+                {
+                    "space_id": space_id,
+                    "frame_id": frame.frame_id,
+                    "risk_phase": world_state.get("risk_phase"),
+                    "state_signature": world_state.get("state_signature"),
+                    "scene_stage_transition": world_state.get("scene_stage_transition"),
+                    "reason": state_skip_reason or "state_change",
+                },
+            )
     if skip_agent:
         agent_mode = {
             "schema_version": "zhichang_agent_mode.v1",
@@ -1459,6 +1711,8 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
             "status": "skipped",
             "commands": [],
             "reason": skip_reason,
+            "state_signature": world_state.get("state_signature"),
+            "risk_phase": world_state.get("risk_phase"),
         }
         agent_run = {
             "run_id": run_id,
@@ -1492,6 +1746,8 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
             "status": "observed",
             "agent_skipped": True,
             "reason": skip_reason,
+            "state_signature": world_state.get("state_signature"),
+            "risk_phase": world_state.get("risk_phase"),
             "frame": frame_dict,
             "agent_run": agent_run,
             "planner_decision": planner_decision,
@@ -1576,13 +1832,16 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
                 planned_commands = []
     planner_decision["commands"] = planned_commands
     candidate_commands = [
-        materialize_agent_command(
-            planned,
-            run_id=run_id,
-            space_id=space_id,
-            scenario_id=scenario_id,
-            index=index,
-            route_overrides=route_overrides,
+        attach_state_context_to_command(
+            materialize_agent_command(
+                planned,
+                run_id=run_id,
+                space_id=space_id,
+                scenario_id=scenario_id,
+                index=index,
+                route_overrides=route_overrides,
+            ),
+            world_state,
         )
         for index, planned in enumerate(planned_commands, start=1)
     ]
@@ -1622,6 +1881,7 @@ def process_scene_semantic_payload(data: Dict[str, Any]) -> Dict[str, Any]:
             "frame_id": frame.frame_id,
             "count": len(suppressed_commands),
             "duplicate_count": sum(1 for command in suppressed_commands if command.get("reason") == "duplicate_within_cooldown"),
+            "no_state_change_count": sum(1 for command in suppressed_commands if command.get("reason") == "no_state_change"),
         },
     )
     if commands:
@@ -2471,6 +2731,185 @@ def get_campus_arbiter_status_route():
 def get_dingxiang_learning_scorecard_route():
     _recompute_learning_derived()
     return jsonify(learning_scorecard)
+
+
+def _video_session_snapshot() -> Dict[str, Any]:
+    with video_session_lock:
+        sessions = [dict(item) for item in video_session_store.values()]
+    sessions.sort(key=lambda item: str(item.get("started_at") or ""))
+    current = sessions[-1] if sessions else None
+    return {"sessions": sessions, "current": current, "count": len(sessions)}
+
+
+def _ensure_repo_tools_namespace() -> None:
+    root = str(ROOT_DIR)
+    tools_root = str((ROOT_DIR / "tools").resolve())
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    existing = sys.modules.get("tools")
+    if existing is None:
+        return
+    paths = getattr(existing, "__path__", None)
+    if paths is None:
+        del sys.modules["tools"]
+        return
+    if tools_root not in list(paths):
+        paths.append(tools_root)
+
+
+def _bool_from_request(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    normalized = str(value).strip().lower()
+    if normalized in {"1", "true", "yes", "y", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "n", "off"}:
+        return False
+    return default
+
+
+def _update_video_session(session_id: str, **updates: Any) -> None:
+    with video_session_lock:
+        session = video_session_store.get(session_id)
+        if not session:
+            return
+        session.update(updates)
+        session["updated_at"] = now_cst_ms()
+
+
+def _run_video_session_thread(session_id: str, config: Dict[str, Any], hub_url: str) -> None:
+    try:
+        _ensure_repo_tools_namespace()
+        from tools.micro_scene_sensor.run_sensor_loop import run_video_file_sequence
+
+        def stop_requested() -> bool:
+            with video_session_lock:
+                return bool((video_session_store.get(session_id) or {}).get("stop_requested"))
+
+        def on_frame_start(meta: Dict[str, Any]) -> None:
+            _update_video_session(
+                session_id,
+                status="running",
+                current_frame_index=meta.get("frame_index"),
+                frame_count=meta.get("frame_count"),
+                video_name=meta.get("video_name"),
+                video_timestamp_ms=meta.get("video_timestamp_ms"),
+                run_id=meta.get("run_id"),
+                last_error=None,
+            )
+
+        _update_video_session(session_id, status="running")
+        run_video_file_sequence(
+            video_path=config["video_path"],
+            hub_url=hub_url,
+            frame_interval_sec=float(config.get("frame_interval_sec") or 7),
+            max_frames=int(config.get("max_frames") or 3),
+            playback_realtime=True,
+            agent_mode=config.get("agent_mode") or "state_change",
+            demo_multimodal=bool(config.get("demo_multimodal")),
+            weather_condition=config.get("weather_condition") or "clear",
+            temperature_c=float(config.get("temperature_c") or 29),
+            humidity_pct=float(config.get("humidity_pct") or 78),
+            wifi_people_count=int(config.get("wifi_people_count") or 42),
+            space_id=config.get("space_id") or "demo_campus_gate_stop",
+            site_name=config.get("site_name") or "校门口候车点",
+            scene_type=config.get("scene_type") or "campus_gate_or_transit_stop",
+            stop_requested=stop_requested,
+            on_frame_start=on_frame_start,
+        )
+        with video_session_lock:
+            session = video_session_store.get(session_id) or {}
+            stopped = bool(session.get("stop_requested"))
+        _update_video_session(session_id, status="stopped" if stopped else "finished")
+    except Exception as exc:
+        _update_video_session(session_id, status="error", last_error=str(exc))
+
+
+@app.route("/api/micro-scene/video-session/start", methods=["POST"])
+def start_micro_scene_video_session():
+    data = request.get_json(silent=True) or {}
+    space_id = data.get("space_id") or "demo_campus_gate_stop"
+    with video_session_lock:
+        running = next(
+            (
+                session
+                for session in video_session_store.values()
+                if session.get("space_id") == space_id and session.get("status") == "running"
+            ),
+            None,
+        )
+    if running:
+        return jsonify({"status": "already_running", "session": running}), 409
+
+    try:
+        _ensure_repo_tools_namespace()
+        from tools.micro_scene_sensor.video_file_adapter import DEFAULT_VIDEO_PATH, validate_video_path
+
+        video_path = validate_video_path(data.get("video_path") or DEFAULT_VIDEO_PATH)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    session_id = f"video_session_{int(time.time() * 1000)}"
+    config = {
+        "video_path": str(video_path),
+        "space_id": space_id,
+        "site_name": data.get("site_name") or "校门口候车点",
+        "scene_type": data.get("scene_type") or "campus_gate_or_transit_stop",
+        "frame_interval_sec": float(data.get("frame_interval_sec") or 7),
+        "max_frames": int(data.get("max_frames") or 3),
+        "agent_mode": data.get("agent_mode") or "state_change",
+        "demo_multimodal": _bool_from_request(data.get("demo_multimodal")),
+        "weather_condition": data.get("weather_condition") or "clear",
+        "temperature_c": float(data.get("temperature_c") or 29),
+        "humidity_pct": float(data.get("humidity_pct") or 78),
+        "wifi_people_count": int(data.get("wifi_people_count") or 42),
+    }
+    now = now_cst_ms()
+    session = {
+        "session_id": session_id,
+        "status": "running",
+        "space_id": space_id,
+        "video_path": str(video_path),
+        "video_name": video_path.name,
+        "current_frame_index": 0,
+        "frame_count": config["max_frames"],
+        "video_timestamp_ms": None,
+        "started_at": now,
+        "updated_at": now,
+        "last_error": None,
+        "stop_requested": False,
+        "config": config,
+    }
+    with video_session_lock:
+        video_session_store[session_id] = session
+    hub_url = request.host_url.rstrip("/")
+    thread = threading.Thread(target=_run_video_session_thread, args=(session_id, config, hub_url), daemon=True)
+    thread.start()
+    return jsonify({"status": "started", "session_id": session_id, "session": session})
+
+
+@app.route("/api/micro-scene/video-session/stop", methods=["POST"])
+def stop_micro_scene_video_session():
+    data = request.get_json(silent=True) or {}
+    session_id = data.get("session_id")
+    with video_session_lock:
+        if not session_id:
+            running = [session for session in video_session_store.values() if session.get("status") == "running"]
+            session_id = (running[-1] or {}).get("session_id") if running else None
+        session = video_session_store.get(str(session_id)) if session_id else None
+        if not session:
+            return jsonify({"error": "session not found"}), 404
+        session["stop_requested"] = True
+        session["status"] = "stopped"
+        session["updated_at"] = now_cst_ms()
+    return jsonify({"status": "stopped", "session": session})
+
+
+@app.route("/api/micro-scene/video-session/status", methods=["GET"])
+def get_micro_scene_video_session_status():
+    return jsonify(_video_session_snapshot())
 
 
 @app.route("/api/micro-scene/frame/<space_id>", methods=["GET"])

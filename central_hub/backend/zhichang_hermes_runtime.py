@@ -83,28 +83,28 @@ ZHICHANG_SKILLS = [
         "name": "show_message",
         "target_type": "virtual_display",
         "description": "Simulate a campus/street electronic display board message.",
-        "required_params": ["message", "reason", "priority", "source_frame_id"],
+        "required_params": ["message", "reason", "priority", "source_frame_id", "risk_phase", "state_signature", "scene_stage_transition"],
     },
     {
         "id": "virtual_voice_broadcast_say",
         "name": "say",
         "target_type": "virtual_speaker",
         "description": "Simulate a campus broadcast or transit-stop voice notice.",
-        "required_params": ["message", "reason", "priority", "source_frame_id"],
+        "required_params": ["message", "reason", "priority", "source_frame_id", "risk_phase", "state_signature", "scene_stage_transition"],
     },
     {
         "id": "virtual_operator_notice_notify",
         "name": "notify",
         "target_type": "virtual_operator",
         "description": "Simulate notifying security, logistics, or operations staff.",
-        "required_params": ["message", "reason", "priority", "source_frame_id"],
+        "required_params": ["message", "reason", "priority", "source_frame_id", "risk_phase", "state_signature", "scene_stage_transition"],
     },
     {
         "id": "virtual_event_logger_log_event",
         "name": "log_event",
         "target_type": "virtual_logger",
         "description": "Record a micro-scene event for later review.",
-        "required_params": ["message", "reason", "priority", "source_frame_id"],
+        "required_params": ["message", "reason", "priority", "source_frame_id", "risk_phase", "state_signature", "scene_stage_transition"],
     },
 ]
 
@@ -1304,7 +1304,8 @@ class ZhichangHermesRuntime:
             f"Active scenes are heat_cooling_loop, music_cocktail_loop, {MICRO_SCENE_ID}; otherwise observe_only. "
             "For micro-scenes, low risk means observe/log only; medium/high risk may output virtual display, voice, operator notice, or event logger commands. "
             "Avoid overclaiming: a single frame cannot prove a long-term safety issue, and no pedestrians means no high-risk command. "
-            "Every micro-scene command must include reason, priority, and source_frame_id in command.params. "
+            "Every micro-scene command must include reason, priority, source_frame_id, risk_phase, state_signature, and scene_stage_transition in command.params. "
+            "In state_change mode, emit commands only for the first observation or a risk/state transition; unchanged state should produce no new commands. "
             f"Current runtime mode is {agent_mode.get('mode') or 'fast_planner'}; thinking is {((agent_mode.get('thinking') or {}).get('type') or 'disabled')}. "
             "Return a compact JSON object with keys: scenario_id, situation, intent, confidence, priority, public_reasoning_trace, commands. "
             "Every command must be canonical: {target_id,target_type,command:{type,params},routing?,ack_required?,timeout_ms?}; never put type/params only at the top level. "
@@ -1335,8 +1336,10 @@ class ZhichangHermesRuntime:
                     "risk_rules": [
                         "low risk: observe or log only",
                         "medium risk: display message and event log",
+                        "medium risk with rain and queue pressure: do not broadcast; prefer event log and medium-priority operator notice",
                         "high risk with pedestrians present: display message, voice broadcast, operator notice, and event log",
                         "single-frame evidence must be phrased as a current observation, not a long-term conclusion",
+                        "state_change mode: first observation or risk/state transition may trigger commands; unchanged state should not emit new commands",
                     ],
                     "allowed_virtual_targets": [
                         "virtual_display_board/show_message",
@@ -1344,7 +1347,7 @@ class ZhichangHermesRuntime:
                         "virtual_operator_notice/notify",
                         "virtual_event_logger/log_event",
                     ],
-                    "required_params": ["message", "reason", "priority", "source_frame_id"],
+                    "required_params": ["message", "reason", "priority", "source_frame_id", "risk_phase", "state_signature", "scene_stage_transition"],
                 },
                 "required_five_step_loop": [
                     "observe physical semantic input",

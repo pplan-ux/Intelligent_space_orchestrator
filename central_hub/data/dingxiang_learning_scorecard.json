@@ -1,24 +1,772 @@
 {
   "schema_version": "dingxiang_learning_scorecard.v1",
   "metrics": {
-    "total_frames": 0,
-    "high_risk_frames": 0,
-    "commands_generated": 0,
-    "commands_approved": 0,
+    "total_frames": 10,
+    "high_risk_frames": 7,
+    "commands_generated": 10,
+    "commands_approved": 10,
     "commands_suppressed": 0,
     "acks_received": 0,
     "ack_success": 0,
     "ack_failed": 0,
     "acks_unmatched": 0,
     "duplicate_commands_suppressed": 0,
-    "operator_notice_count": 0,
+    "operator_notice_count": 2,
     "false_positive_reports": 0,
-    "missed_risk_reports": 0
+    "missed_risk_reports": 0,
+    "video_frames_processed": 10,
+    "state_changes_detected": 8,
+    "agent_runs_by_state_change": 8,
+    "commands_suppressed_by_no_state_change": 2,
+    "multimodal_frames": 4,
+    "fusion_risk_upgrades": 2
   },
   "derived": {
     "ack_success_rate": 0,
-    "duplicate_command_rate": 0,
-    "command_per_high_risk_frame": 0
+    "duplicate_command_rate": 0.0,
+    "command_per_high_risk_frame": 1.4286,
+    "state_change_rate": 0.8
   },
-  "recent_events": []
+  "recent_events": [
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009353118",
+        "frame_index": 2,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T00:22:33.124+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009353118",
+        "risk_phase": "high",
+        "state_signature": "state_8eaf30384f4458d9",
+        "scene_stage_transition": "initial_to_high"
+      },
+      "recorded_at": "2026-07-03T00:22:33.125+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009353118",
+        "risk_level": "high"
+      },
+      "recorded_at": "2026-07-03T00:22:33.126+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009353118",
+        "risk_phase": "high",
+        "state_signature": "state_8eaf30384f4458d9",
+        "scene_stage_transition": "initial_to_high",
+        "reason": "first_state_signature"
+      },
+      "recorded_at": "2026-07-03T00:22:33.126+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009353118",
+        "count": 0
+      },
+      "recorded_at": "2026-07-03T00:22:33.128+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009353118",
+        "count": 0,
+        "operator_notice_count": 0
+      },
+      "recorded_at": "2026-07-03T00:22:33.128+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009353118",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T00:22:33.128+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009360208",
+        "frame_index": 3,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T00:22:40.215+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009360208",
+        "risk_phase": "medium",
+        "state_signature": "state_0e494b0102706cb2",
+        "scene_stage_transition": "high_to_medium"
+      },
+      "recorded_at": "2026-07-03T00:22:40.217+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009360208",
+        "risk_level": "medium"
+      },
+      "recorded_at": "2026-07-03T00:22:40.218+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009360208",
+        "risk_phase": "medium",
+        "state_signature": "state_0e494b0102706cb2",
+        "scene_stage_transition": "high_to_medium",
+        "reason": "high_to_medium"
+      },
+      "recorded_at": "2026-07-03T00:22:40.218+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009360208",
+        "count": 0
+      },
+      "recorded_at": "2026-07-03T00:22:40.220+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009360208",
+        "count": 0,
+        "operator_notice_count": 0
+      },
+      "recorded_at": "2026-07-03T00:22:40.221+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009360208",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T00:22:40.221+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009514769",
+        "frame_index": 1,
+        "frame_count": 1,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T00:25:14.773+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009514769",
+        "risk_phase": "high",
+        "state_signature": "state_8eaf30384f4458d9",
+        "scene_stage_transition": "initial_to_high"
+      },
+      "recorded_at": "2026-07-03T00:25:14.774+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009514769",
+        "risk_level": "high"
+      },
+      "recorded_at": "2026-07-03T00:25:14.774+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009514769",
+        "risk_phase": "high",
+        "state_signature": "state_8eaf30384f4458d9",
+        "scene_stage_transition": "initial_to_high",
+        "reason": "first_state_signature"
+      },
+      "recorded_at": "2026-07-03T00:25:14.774+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009514769",
+        "count": 0
+      },
+      "recorded_at": "2026-07-03T00:25:14.776+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009514769",
+        "count": 0,
+        "operator_notice_count": 0
+      },
+      "recorded_at": "2026-07-03T00:25:14.776+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009514769",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T00:25:14.776+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009763638",
+        "frame_index": 1,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T00:29:23.641+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009763638",
+        "risk_phase": "high",
+        "state_signature": "state_8eaf30384f4458d9",
+        "scene_stage_transition": "initial_to_high"
+      },
+      "recorded_at": "2026-07-03T00:29:23.642+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009763638",
+        "risk_level": "high"
+      },
+      "recorded_at": "2026-07-03T00:29:23.642+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009763638",
+        "risk_phase": "high",
+        "state_signature": "state_8eaf30384f4458d9",
+        "scene_stage_transition": "initial_to_high",
+        "reason": "first_state_signature"
+      },
+      "recorded_at": "2026-07-03T00:29:23.642+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009763638",
+        "count": 0
+      },
+      "recorded_at": "2026-07-03T00:29:23.643+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009763638",
+        "count": 0,
+        "operator_notice_count": 0
+      },
+      "recorded_at": "2026-07-03T00:29:23.644+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009763638",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T00:29:23.644+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009770750",
+        "frame_index": 2,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T00:29:30.754+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009770750",
+        "risk_level": "high"
+      },
+      "recorded_at": "2026-07-03T00:29:30.755+08:00"
+    },
+    {
+      "event_type": "no_state_change_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009770750",
+        "risk_phase": "high",
+        "state_signature": "state_8eaf30384f4458d9"
+      },
+      "recorded_at": "2026-07-03T00:29:30.756+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009777817",
+        "frame_index": 3,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T00:29:37.821+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009777817",
+        "risk_phase": "medium",
+        "state_signature": "state_0e494b0102706cb2",
+        "scene_stage_transition": "high_to_medium"
+      },
+      "recorded_at": "2026-07-03T00:29:37.821+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009777817",
+        "risk_level": "medium"
+      },
+      "recorded_at": "2026-07-03T00:29:37.823+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009777817",
+        "risk_phase": "medium",
+        "state_signature": "state_0e494b0102706cb2",
+        "scene_stage_transition": "high_to_medium",
+        "reason": "high_to_medium"
+      },
+      "recorded_at": "2026-07-03T00:29:37.824+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009777817",
+        "count": 0
+      },
+      "recorded_at": "2026-07-03T00:29:37.826+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009777817",
+        "count": 0,
+        "operator_notice_count": 0
+      },
+      "recorded_at": "2026-07-03T00:29:37.826+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783009777817",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T00:29:37.826+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "frame_index": 1,
+        "frame_count": 1,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T09:53:54.034+08:00"
+    },
+    {
+      "event_type": "multimodal_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "weather_condition": "rain",
+        "thermal_comfort": "warm_humid",
+        "wifi_people_count": 42,
+        "risk_modifiers": [
+          "rain",
+          "humid_hot",
+          "queue_pressure_high",
+          "occupancy_high",
+          "visibility_watch"
+        ]
+      },
+      "recorded_at": "2026-07-03T09:53:54.035+08:00"
+    },
+    {
+      "event_type": "fusion_risk_upgrade",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "action_intensity": "elevated",
+        "risk_modifiers": [
+          "rain",
+          "humid_hot",
+          "queue_pressure_high",
+          "occupancy_high",
+          "visibility_watch"
+        ]
+      },
+      "recorded_at": "2026-07-03T09:53:54.035+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "risk_phase": "high",
+        "state_signature": "state_d7459820fc5de6cb",
+        "scene_stage_transition": "initial_to_high"
+      },
+      "recorded_at": "2026-07-03T09:53:54.036+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "risk_level": "high"
+      },
+      "recorded_at": "2026-07-03T09:53:54.036+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "risk_phase": "high",
+        "state_signature": "state_d7459820fc5de6cb",
+        "scene_stage_transition": "initial_to_high",
+        "reason": "first_state_signature"
+      },
+      "recorded_at": "2026-07-03T09:53:54.036+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "count": 4
+      },
+      "recorded_at": "2026-07-03T09:54:22.220+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "count": 4,
+        "operator_notice_count": 1
+      },
+      "recorded_at": "2026-07-03T09:54:22.221+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783043634031",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T09:54:22.221+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "frame_index": 1,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T11:02:17.163+08:00"
+    },
+    {
+      "event_type": "multimodal_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "weather_condition": "clear",
+        "thermal_comfort": "warm_humid",
+        "wifi_people_count": 42,
+        "risk_modifiers": [
+          "humid_hot",
+          "queue_pressure_high",
+          "occupancy_high"
+        ]
+      },
+      "recorded_at": "2026-07-03T11:02:17.165+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "risk_phase": "high",
+        "state_signature": "state_90f80eca3f07413e",
+        "scene_stage_transition": "initial_to_high"
+      },
+      "recorded_at": "2026-07-03T11:02:17.165+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "risk_level": "high"
+      },
+      "recorded_at": "2026-07-03T11:02:17.166+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "risk_phase": "high",
+        "state_signature": "state_90f80eca3f07413e",
+        "scene_stage_transition": "initial_to_high",
+        "reason": "first_state_signature"
+      },
+      "recorded_at": "2026-07-03T11:02:17.166+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "count": 4
+      },
+      "recorded_at": "2026-07-03T11:02:47.427+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "count": 4,
+        "operator_notice_count": 1
+      },
+      "recorded_at": "2026-07-03T11:02:47.429+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047737159",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T11:02:47.430+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047774659",
+        "frame_index": 2,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T11:02:54.663+08:00"
+    },
+    {
+      "event_type": "multimodal_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047774659",
+        "weather_condition": "clear",
+        "thermal_comfort": "warm_humid",
+        "wifi_people_count": 42,
+        "risk_modifiers": [
+          "humid_hot",
+          "queue_pressure_high",
+          "occupancy_high"
+        ]
+      },
+      "recorded_at": "2026-07-03T11:02:54.665+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047774659",
+        "risk_level": "high"
+      },
+      "recorded_at": "2026-07-03T11:02:54.666+08:00"
+    },
+    {
+      "event_type": "no_state_change_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047774659",
+        "risk_phase": "high",
+        "state_signature": "state_90f80eca3f07413e"
+      },
+      "recorded_at": "2026-07-03T11:02:54.667+08:00"
+    },
+    {
+      "event_type": "video_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "frame_index": 3,
+        "frame_count": 3,
+        "video_name": "demo.mp4"
+      },
+      "recorded_at": "2026-07-03T11:03:01.745+08:00"
+    },
+    {
+      "event_type": "multimodal_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "weather_condition": "clear",
+        "thermal_comfort": "warm_humid",
+        "wifi_people_count": 42,
+        "risk_modifiers": [
+          "humid_hot",
+          "queue_pressure_medium",
+          "occupancy_high"
+        ]
+      },
+      "recorded_at": "2026-07-03T11:03:01.746+08:00"
+    },
+    {
+      "event_type": "fusion_risk_upgrade",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "action_intensity": "moderate",
+        "risk_modifiers": [
+          "humid_hot",
+          "queue_pressure_medium",
+          "occupancy_high"
+        ]
+      },
+      "recorded_at": "2026-07-03T11:03:01.747+08:00"
+    },
+    {
+      "event_type": "state_changed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "risk_phase": "medium",
+        "state_signature": "state_42a7b85fcc961804",
+        "scene_stage_transition": "high_to_medium"
+      },
+      "recorded_at": "2026-07-03T11:03:01.747+08:00"
+    },
+    {
+      "event_type": "scene_frame_ingested",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "risk_level": "medium"
+      },
+      "recorded_at": "2026-07-03T11:03:01.748+08:00"
+    },
+    {
+      "event_type": "agent_triggered_state_change",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "risk_phase": "medium",
+        "state_signature": "state_42a7b85fcc961804",
+        "scene_stage_transition": "high_to_medium",
+        "reason": "high_to_medium"
+      },
+      "recorded_at": "2026-07-03T11:03:01.749+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "count": 2
+      },
+      "recorded_at": "2026-07-03T11:03:27.212+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "count": 2,
+        "operator_notice_count": 0
+      },
+      "recorded_at": "2026-07-03T11:03:27.215+08:00"
+    },
+    {
+      "event_type": "commands_suppressed",
+      "payload": {
+        "space_id": "demo_campus_gate_stop",
+        "frame_id": "ssf_micro_scene_1783047781740",
+        "count": 0,
+        "duplicate_count": 0,
+        "no_state_change_count": 0
+      },
+      "recorded_at": "2026-07-03T11:03:27.215+08:00"
+    }
+  ]
 }

@@ -174,6 +174,60 @@
           </div>
           <span id="sensorUpdatedAt" class="mini-badge">waiting</span>
         </div>
+        <div class="video-control-panel">
+          <label class="video-path-field">
+            <span>视频路径</span>
+            <input id="videoPathInput" type="text" value="tools/micro_scene_sensor/input_videos/demo.mp4">
+          </label>
+          <label>
+            <span>间隔</span>
+            <input id="videoIntervalInput" type="number" min="1" step="1" value="7">
+          </label>
+          <label>
+            <span>帧数</span>
+            <input id="videoMaxFramesInput" type="number" min="1" step="1" value="3">
+          </label>
+          <label>
+            <span>Agent</span>
+            <select id="videoAgentModeSelect">
+              <option value="state_change" selected>state_change</option>
+              <option value="observe_only">observe_only</option>
+              <option value="trigger">trigger</option>
+              <option value="every_n">every_n</option>
+              <option value="always">always</option>
+            </select>
+          </label>
+          <label class="video-toggle-field">
+            <span>多源</span>
+            <input id="demoMultimodalInput" type="checkbox">
+          </label>
+          <label>
+            <span>天气</span>
+            <select id="weatherConditionSelect">
+              <option value="clear" selected>晴</option>
+              <option value="rain">雨</option>
+              <option value="snow">雪</option>
+            </select>
+          </label>
+          <label>
+            <span>温度</span>
+            <input id="temperatureInput" type="number" step="0.5" value="29">
+          </label>
+          <label>
+            <span>湿度</span>
+            <input id="humidityInput" type="number" min="0" max="100" step="1" value="78">
+          </label>
+          <label>
+            <span>WiFi 人数</span>
+            <input id="wifiPeopleInput" type="number" min="0" step="1" value="42">
+          </label>
+          <div class="video-control-actions">
+            <button id="startVideoSessionButton" type="button" class="primary">开始采集</button>
+            <button id="stopVideoSessionButton" type="button">停止采集</button>
+            <button id="refreshVideoSessionButton" type="button">刷新状态</button>
+          </div>
+          <div id="videoSessionStatus" class="video-session-status">waiting</div>
+        </div>
         <div id="framePreview" class="frame-preview no-image">
           <img id="framePreviewImage" alt="latest micro-scene frame preview">
           <span id="framePreviewFallback">暂无最新画面</span>
@@ -190,6 +244,17 @@
           <span id="worldStateConfidence" class="mini-badge">confidence -</span>
         </div>
         <div id="worldStateBody" class="semantic-grid"></div>
+      </section>
+
+      <section class="monitor-card">
+        <div class="card-head">
+          <div>
+            <p>Multimodal semantic fusion</p>
+            <h3>多源语义融合</h3>
+          </div>
+          <span id="fusionStatusBadge" class="mini-badge">video only</span>
+        </div>
+        <div id="multimodalFusionBody" class="fusion-grid"></div>
       </section>
 
       <section class="monitor-card">

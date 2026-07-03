@@ -69,6 +69,21 @@ def frame_semantics(frame: Mapping[str, Any]) -> Mapping[str, Any]:
     return semantics if isinstance(semantics, Mapping) else {}
 
 
+def _nested_mapping(parent: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    value = parent.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def fusion_risk_modifiers(frame: Mapping[str, Any]) -> List[str]:
+    fusion = _nested_mapping(frame_semantics(frame), "fusion")
+    return [str(item).lower() for item in (fusion.get("risk_modifiers") or [])]
+
+
+def micro_scene_action_intensity(frame: Mapping[str, Any]) -> str:
+    fusion = _nested_mapping(frame_semantics(frame), "fusion")
+    return str(fusion.get("action_intensity") or "normal").lower()
+
+
 def micro_scene_levels(frame: Mapping[str, Any]) -> Dict[str, str]:
     semantics = frame_semantics(frame)
     safety = frame.get("safety") or {}
@@ -97,6 +112,8 @@ def should_plan_micro_scene(frame: Mapping[str, Any]) -> bool:
     if not is_micro_scene_frame(frame):
         return False
     levels = micro_scene_levels(frame)
+    if is_rainy_queue_medium_context(frame):
+        return True
     if levels["crossing_conflict_risk"] in {"medium", "high"}:
         return True
     pedestrian_busy = levels["pedestrian_level"] in {"medium", "high"}
@@ -106,15 +123,55 @@ def should_plan_micro_scene(frame: Mapping[str, Any]) -> bool:
 
 def micro_scene_risk_level(frame: Mapping[str, Any]) -> str:
     levels = micro_scene_levels(frame)
+    fusion = _nested_mapping(frame_semantics(frame), "fusion")
+    fusion_phase = semantic_level(fusion.get("risk_phase"), "low")
     if "high" in {
         levels["risk_level"],
         levels["crossing_conflict_risk"],
         levels["queue_pressure"],
+        fusion_phase,
     }:
         return "high"
-    if should_plan_micro_scene(frame):
+    if fusion_phase == "medium" or should_plan_micro_scene(frame):
         return "medium"
     return "low"
+
+
+def is_rainy_queue_medium_context(frame: Mapping[str, Any]) -> bool:
+    semantics = frame_semantics(frame)
+    weather = _nested_mapping(semantics, "weather")
+    levels = micro_scene_levels(frame)
+    return (
+        str(weather.get("condition") or "").lower() == "rain"
+        and levels["risk_level"] == "medium"
+        and levels["queue_pressure"] in {"medium", "high"}
+    )
+
+
+def is_high_multimodal_escalation(frame: Mapping[str, Any]) -> bool:
+    semantics = frame_semantics(frame)
+    weather = _nested_mapping(semantics, "weather")
+    levels = micro_scene_levels(frame)
+    modifiers = set(fusion_risk_modifiers(frame))
+    return (
+        micro_scene_risk_level(frame) == "high"
+        and (
+            str(weather.get("condition") or "").lower() in {"rain", "snow"}
+            or "visibility_watch" in modifiers
+            or levels["vehicle_level"] == "high"
+        )
+    )
+
+
+def micro_scene_command_profile(frame: Mapping[str, Any]) -> str:
+    risk = micro_scene_risk_level(frame)
+    if risk == "low":
+        return "observe_only"
+    if is_rainy_queue_medium_context(frame):
+        return "medium_log_operator"
+    if risk == "high" and is_high_multimodal_escalation(frame):
+        return "high_escalated"
+    return f"{risk}_standard"
 
 
 def _command_body(command: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -198,4 +255,3 @@ def validate_planned_commands(
         elif error:
             errors.append(f"command[{index}]: {error}")
     return valid, errors
-

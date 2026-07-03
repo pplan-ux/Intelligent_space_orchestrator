@@ -41,3 +41,6 @@ Thumbs.db
 yolov8n.pt
 *.pt
 tools/micro_scene_sensor/cache/
+tools/micro_scene_sensor/input_videos/*.mp4
+tools/micro_scene_sensor/cache/video_frames/
+tools/micro_scene_sensor/cache/uploads/

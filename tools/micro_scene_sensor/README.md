@@ -14,6 +14,14 @@
 
 演示增强加入 `calgary-demo` 双帧播放模式：传感器会从 Calgary Traffic Cameras API 下载两张不同摄像头图片到 `tools/micro_scene_sensor/cache/demo_frames/`，循环切换并更新 Hub world state。该模式默认 `agent_mode=observe_only`，只做感知展示，不会每帧触发 LLM/API。
 
+本地 MP4 演示模式使用服务端本地文件，不做浏览器上传。默认视频路径为：
+
+```text
+tools/micro_scene_sensor/input_videos/demo.mp4
+```
+
+请把本地演示视频放到这个路径；真实 MP4 文件不要提交到 Git。仓库只保留 `tools/micro_scene_sensor/input_videos/.gitkeep`。
+
 ## Once vs Loop
 
 - `run_sensor_once.py`：抓取一张图，分析一次，POST 一帧语义到 Hub。
@@ -104,6 +112,23 @@ python -m tools.micro_scene_sensor.run_sensor_loop --source calgary-demo --agent
 
 `--agent-mode always` 会每帧允许 Agent/LLM 调用，程序会打印 API credits 提醒。演示场景建议优先使用默认 `observe_only` 或 `every_n`。
 
+本地 MP4 按 7 秒抽 1 帧、最多 3 帧，并由 Hub 端按状态变化决定是否触发 Agent：
+
+```bash
+python -m tools.micro_scene_sensor.run_sensor_loop \
+  --source video-file \
+  --video-path tools/micro_scene_sensor/input_videos/demo.mp4 \
+  --frame-interval-sec 7 \
+  --max-frames 3 \
+  --agent-mode state_change \
+  --space-id demo_campus_gate_stop \
+  --site-name 校门口候车点 \
+  --scene-type campus_gate_or_transit_stop \
+  --hub http://127.0.0.1:8798
+```
+
+`video-file` 会把抽出的 jpg 保存到 `tools/micro_scene_sensor/cache/video_frames/<run_id>/`，再复用现有 YOLO / SceneSemanticFrame / Hub ingest 链路。视频路径只允许位于 `tools/micro_scene_sensor/input_videos/` 或 `tools/micro_scene_sensor/cache/uploads/`。
+
 按 `Ctrl+C` 可优雅退出。
 
 ## 查看 Hub World State
@@ -135,3 +160,42 @@ YOLOv8n 加载或模型文件不可用时，`frame_analyzer.py` 会返回 `fallb
 ## Hub Payload 兼容性
 
 当前 Hub 的 `ingest_scene_semantic()` 只接受 `message_type` 为空或 `scene_semantic_frame`。因此本模块发送 `scene_semantic_frame`，并在 `scene.protocol_alias` 中记录 `scene.semantic.frame` 作为后续协议别名。
+
+## 演示多源语义融合
+
+默认本地 MP4 只填充视频语义。开启 `--demo-multimodal true` 后，不接真实天气 API 或硬件，而是把演示天气、温湿度、WiFi 人数估计写入 `semantics.weather`、`semantics.environment`、`semantics.occupancy`，并在 `semantics.fusion` 中生成 `risk_modifiers` 与 `action_intensity`：
+
+```bash
+python -m tools.micro_scene_sensor.run_sensor_loop \
+  --source video-file \
+  --video-path tools/micro_scene_sensor/input_videos/demo.mp4 \
+  --agent-mode state_change \
+  --demo-multimodal true \
+  --weather-condition rain \
+  --temperature-c 29 \
+  --humidity-pct 78 \
+  --wifi-people-count 42
+```
+
+后续音频、消费、能耗、门禁、机器人反馈等数据可以继续扩展到：
+
+```json
+{
+  "semantics": {
+    "video": {},
+    "audio": {},
+    "weather": {},
+    "environment": {},
+    "occupancy": {},
+    "commerce": {},
+    "energy": {},
+    "access_control": {},
+    "robot_feedback": {},
+    "fusion": {
+      "risk_phase": "low|medium|high",
+      "state_signature": "...",
+      "risk_modifiers": []
+    }
+  }
+}
+```

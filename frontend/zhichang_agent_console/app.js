@@ -8,6 +8,7 @@ const DEFAULT_PLUG_TCP_ENDPOINT = "192.168.1.50:8798";
 const ACTIVE_CAMPUS_SPACE_ID = "demo_campus_gate_stop";
 const VIRTUAL_TARGET_PREFIX = "virtual_";
 const VIRTUAL_OUTPUT_CATEGORY = "virtual_micro_scene";
+const DEFAULT_VIDEO_PATH = "tools/micro_scene_sensor/input_videos/demo.mp4";
 
 const state = {
   page: "monitor",
@@ -20,6 +21,7 @@ const state = {
   campusSites: [],
   arbiterStatus: null,
   learningScorecard: null,
+  videoSession: null,
   ioRegistry: null,
   inputSelection: [],
   outputSelection: [],
@@ -1145,7 +1147,7 @@ async function delayedRefresh() {
 
 async function refreshAll() {
   try {
-    const [health, runtime, turns, conversation, worldState, commandHistory, ackHistory, campusSites, arbiterStatus, learningScorecard] = await Promise.all([
+    const [health, runtime, turns, conversation, worldState, commandHistory, ackHistory, campusSites, arbiterStatus, learningScorecard, videoSession] = await Promise.all([
       fetchJson("/api/health"),
       fetchJson("/api/hermes/status"),
       fetchJson("/api/hermes/turns/latest?limit=30"),
@@ -1156,6 +1158,7 @@ async function refreshAll() {
       fetchOptionalJson("/api/dingxiang/sites", { sites: [] }),
       fetchOptionalJson("/api/campus/arbiter/status", null),
       fetchOptionalJson("/api/dingxiang/learning-scorecard", null),
+      fetchOptionalJson("/api/micro-scene/video-session/status", null),
     ]);
     state.turns = turns.turns || [];
     state.conversation = conversation.messages || [];
@@ -1165,6 +1168,7 @@ async function refreshAll() {
     state.campusSites = campusSites.sites || [];
     state.arbiterStatus = arbiterStatus;
     state.learningScorecard = learningScorecard;
+    state.videoSession = videoSession;
 
     const provider = (runtime.candidate_providers || []).find((item) => item.configured) || (runtime.candidate_providers || [])[0] || {};
     const latestTurn = last(state.turns);
@@ -1180,6 +1184,7 @@ async function refreshAll() {
     renderCampusSites();
     renderArbiterStatus();
     renderLearningScorecard();
+    renderVideoSessionStatus();
     renderHomepage();
     renderTrajectory();
     renderInspector();
@@ -1294,6 +1299,7 @@ function renderMetric(label, value, extraClass = "") {
 function sourceLabelFor(sourceType) {
   const source = String(sourceType || "").toLowerCase();
   if (source.includes("calgary_demo")) return "Calgary Demo Sequence";
+  if (source.includes("local_video") || source.includes("video_file")) return "Local MP4";
   if (source.includes("calgary")) return "Calgary Traffic Camera";
   if (source.includes("sample")) return "Sample";
   if (source.includes("webcam")) return "Webcam";
@@ -1302,12 +1308,91 @@ function sourceLabelFor(sourceType) {
 
 function llmStatusForWorldState(worldState) {
   const hints = worldState?.runtime_hints || {};
+  if (hints.agent_mode === "state_change" && worldState?.state_changed === false) return "因状态未变跳过";
+  if (hints.agent_mode === "state_change" && worldState?.last_agent_triggered_signature === worldState?.state_signature) return "已触发";
   if (hints.skip_llm === true) return "已跳过";
   if (hints.agent_mode === "always") return "已触发";
   if (hints.agent_mode === "trigger" && ["medium", "high"].includes(String(worldState?.safety?.risk_level || "").toLowerCase())) {
     return "已触发";
   }
   return "等待";
+}
+
+function renderVideoSessionStatus() {
+  const node = $("#videoSessionStatus");
+  if (!node) return;
+  const session = state.videoSession?.current || state.videoSession?.session || null;
+  if (!session) {
+    node.className = "video-session-status muted";
+    node.textContent = "waiting";
+    return;
+  }
+  const status = session.status || "-";
+  const frame = `${session.current_frame_index ?? 0}/${session.frame_count ?? 0}`;
+  const timestamp = session.video_timestamp_ms == null ? "-" : `${session.video_timestamp_ms} ms`;
+  const detail = session.last_error ? ` / ${session.last_error}` : "";
+  node.className = `video-session-status ${statusClass(status)}`;
+  node.textContent = `${session.video_name || "demo.mp4"} · ${status} · frame ${frame} · ${timestamp}${detail}`;
+}
+
+function videoSessionPayload() {
+  return {
+    video_path: ($("#videoPathInput")?.value || DEFAULT_VIDEO_PATH).trim(),
+    space_id: ACTIVE_CAMPUS_SPACE_ID,
+    site_name: "校门口候车点",
+    scene_type: "campus_gate_or_transit_stop",
+    frame_interval_sec: Number($("#videoIntervalInput")?.value || 7),
+    max_frames: Number($("#videoMaxFramesInput")?.value || 3),
+    agent_mode: $("#videoAgentModeSelect")?.value || "state_change",
+    demo_multimodal: Boolean($("#demoMultimodalInput")?.checked),
+    weather_condition: $("#weatherConditionSelect")?.value || "clear",
+    temperature_c: Number($("#temperatureInput")?.value || 29),
+    humidity_pct: Number($("#humidityInput")?.value || 78),
+    wifi_people_count: Number($("#wifiPeopleInput")?.value || 42),
+  };
+}
+
+async function refreshVideoSessionStatus() {
+  state.videoSession = await fetchOptionalJson("/api/micro-scene/video-session/status", null);
+  renderVideoSessionStatus();
+  return state.videoSession;
+}
+
+async function startVideoSession() {
+  markBusy(true);
+  try {
+    const result = await fetchJson("/api/micro-scene/video-session/start", {
+      method: "POST",
+      body: JSON.stringify(videoSessionPayload()),
+    });
+    state.videoSession = { current: result.session, sessions: [result.session], count: 1 };
+    renderVideoSessionStatus();
+    showToast("视频采集已启动");
+    await delayedRefresh();
+  } catch (error) {
+    showToast(`视频采集启动失败: ${error.message}`);
+  } finally {
+    markBusy(false);
+  }
+}
+
+async function stopVideoSession() {
+  markBusy(true);
+  try {
+    const sessionId = state.videoSession?.current?.session_id || state.videoSession?.session?.session_id;
+    const result = await fetchJson("/api/micro-scene/video-session/stop", {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+    state.videoSession = { current: result.session, sessions: [result.session], count: 1 };
+    renderVideoSessionStatus();
+    showToast("视频采集已停止");
+    await refreshAll();
+  } catch (error) {
+    showToast(`视频采集停止失败: ${error.message}`);
+  } finally {
+    markBusy(false);
+  }
 }
 
 function updateFramePreview(worldState) {
@@ -1489,6 +1574,7 @@ function renderWorldState() {
     $("#worldStateTitle").textContent = "等待场景状态";
     $("#worldStateBody").innerHTML = `<div class="empty compact">等待 demo_campus_gate_stop 语义帧</div>`;
     $("#sensorFrameBody").innerHTML = `<div class="empty compact">暂无传感器帧</div>`;
+    renderMultimodalFusion(null);
     updateFramePreview(null);
     $("#riskBadge").textContent = "risk -";
     $("#riskBadge").className = "risk-badge risk-low";
@@ -1511,6 +1597,9 @@ function renderWorldState() {
   const agentMode = runtimeHints.agent_mode || "-";
   const sourceLabel = sourceLabelFor(rawRef.source_type);
   const llmStatus = llmStatusForWorldState(worldState);
+  const frameProgress = runtimeHints.frame_index && runtimeHints.frame_count ? `${runtimeHints.frame_index}/${runtimeHints.frame_count}` : "-";
+  const videoTimestamp = runtimeHints.video_timestamp_ms == null ? "-" : `${runtimeHints.video_timestamp_ms} ms`;
+  const skipReason = worldState.state_changed === false && agentMode === "state_change" ? "no_state_change" : runtimeHints.skip_reason || "none";
   const demoBadge = rawRef.source_type === "calgary_demo_camera_sequence"
     ? `<div class="sensor-badge-row wide"><span>Calgary 双帧演示</span><strong>${runtimeHints.skip_llm ? "Agent 已跳过，省 API 模式" : "Agent 可触发"}</strong></div>`
     : "";
@@ -1520,8 +1609,12 @@ function renderWorldState() {
     ${renderMetric("active_scene_id", worldState.active_scene_id || "-")}
     ${renderMetric("数据源", sourceLabel)}
     ${renderMetric("当前帧", demoFrameName)}
+    ${renderMetric("视频名", runtimeHints.video_name || rawRef.video_name || "-")}
+    ${renderMetric("帧进度", frameProgress)}
+    ${renderMetric("视频时间戳", videoTimestamp)}
     ${renderMetric("Agent 模式", agentMode)}
     ${renderMetric("LLM 调用状态", llmStatus)}
+    ${renderMetric("最近跳过原因", skipReason)}
     ${renderMetric("source_type", rawRef.source_type || "-")}
     ${renderMetric("source_image_path", rawRef.source_image_path || "-", "wide")}
     ${renderMetric("updated_at", worldState.updated_at || "-", "wide")}
@@ -1533,12 +1626,45 @@ function renderWorldState() {
     ${renderMetric("queue_pressure", signals.queue_pressure || "-")}
     ${renderMetric("crossing_conflict_risk", signals.crossing_conflict_risk || "-", riskClass(signals.crossing_conflict_risk))}
     ${renderMetric("risk_level", risk, riskClass(risk))}
+    ${renderMetric("risk_phase", worldState.risk_phase || "-")}
+    ${renderMetric("state_changed", String(Boolean(worldState.state_changed)))}
+    ${renderMetric("stage_transition", worldState.scene_stage_transition || "-")}
     ${renderMetric("confidence", worldState.confidence ?? "-")}
     ${renderMetric("skip_llm", runtimeHints.skip_llm === true ? "true" : "false")}
     ${renderMetric("detected_objects", JSON.stringify(signals.detected_objects || {}), "wide")}
   `;
   renderVirtualCommands();
   renderAckLog();
+  renderMultimodalFusion(worldState);
+}
+
+function renderMultimodalFusion(worldState) {
+  const body = $("#multimodalFusionBody");
+  const badge = $("#fusionStatusBadge");
+  if (!body) return;
+  const signals = worldState?.signals || {};
+  const video = signals.video || {};
+  const weather = signals.weather || {};
+  const environment = signals.environment || {};
+  const occupancy = signals.occupancy || {};
+  const fusion = signals.fusion || {};
+  const hasMultimodal = Boolean(Object.keys(weather).length || Object.keys(environment).length || Object.keys(occupancy).length);
+  if (badge) badge.textContent = hasMultimodal ? "fusion active" : "video only";
+  if (!worldState || !hasMultimodal) {
+    body.innerHTML = `<div class="empty compact wide">当前仅接入视频语义，可扩展天气、温湿度、WiFi 人数、能耗等数据源。</div>`;
+    return;
+  }
+  body.innerHTML = `
+    ${renderMetric("视频语义", `行人 ${video.pedestrian_level || signals.pedestrian_level || "-"} / 车辆 ${video.vehicle_level || signals.vehicle_level || "-"} / 候车 ${video.queue_pressure || signals.queue_pressure || "-"}`, "wide")}
+    ${renderMetric("天气", weather.condition || "-")}
+    ${renderMetric("温度", environment.temperature_c == null ? "-" : `${environment.temperature_c} C`)}
+    ${renderMetric("湿度", environment.humidity_pct == null ? "-" : `${environment.humidity_pct}%`)}
+    ${renderMetric("热舒适", environment.thermal_comfort || "-")}
+    ${renderMetric("WiFi 人数估计", occupancy.wifi_people_count ?? "-")}
+    ${renderMetric("risk_modifiers", (fusion.risk_modifiers || []).join(", ") || "-", "wide")}
+    ${renderMetric("action_intensity", fusion.action_intensity || "-")}
+    ${renderMetric("risk_phase", fusion.risk_phase || worldState.risk_phase || "-")}
+  `;
 }
 
 function latestWorldState() {
@@ -1718,6 +1844,9 @@ function bindEvents() {
     loadIoRegistry();
     refreshAll();
   });
+  bind("#startVideoSessionButton", "click", startVideoSession);
+  bind("#stopVideoSessionButton", "click", stopVideoSession);
+  bind("#refreshVideoSessionButton", "click", refreshVideoSessionStatus);
   bind("#sendTextButton", "click", sendCurrentText);
   bind("#sendFrameButton", "click", sendCurrentJson);
   bind("#sendGoalButton", "click", submitOperatorGoal);
