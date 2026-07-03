@@ -9,6 +9,13 @@ const ACTIVE_CAMPUS_SPACE_ID = "demo_campus_gate_stop";
 const VIRTUAL_TARGET_PREFIX = "virtual_";
 const VIRTUAL_OUTPUT_CATEGORY = "virtual_micro_scene";
 const DEFAULT_VIDEO_PATH = "tools/micro_scene_sensor/input_videos/demo.mp4";
+const HOME_CAMPUS_POINTS = [
+  { space_id: "demo_campus_gate_stop", site_name: "校门口候车点", status: "active", semantic_focus: "校门候车 / 人车秩序", x: 18, y: 68 },
+  { space_id: "shuttle_bus_stop", site_name: "校园巴士站", status: "planned", semantic_focus: "校园接驳 / 排队压力", x: 39, y: 42 },
+  { space_id: "dining_hall_entrance", site_name: "食堂入口", status: "planned", semantic_focus: "就餐高峰 / 门口拥堵", x: 67, y: 61 },
+  { space_id: "library_plaza", site_name: "图书馆前广场", status: "planned", semantic_focus: "广场人流 / 安静秩序", x: 58, y: 26 },
+  { space_id: "dorm_road_crossing", site_name: "宿舍区路口", status: "planned", semantic_focus: "夜间通行 / 路口安全", x: 82, y: 36 },
+];
 
 const state = {
   page: "monitor",
@@ -1491,12 +1498,39 @@ function renderLearningScorecard() {
 }
 
 function siteStatusLabel(status) {
-  return status === "active" ? "运行中" : "接入中";
+  return status === "active" || status === "running" ? "运行中" : "接入中";
 }
 
 function formatRate(value) {
   const number = Number(value || 0);
   return `${Math.round(number * 100)}%`;
+}
+
+function ackRateDisplay(metrics = {}, derived = {}) {
+  if (!Number(metrics.acks_received || 0)) return "待接入反馈";
+  return formatRate(derived.ack_success_rate);
+}
+
+function homeCampusSites() {
+  const liveSites = new Map((state.campusSites || []).map((site) => [site.space_id, site]));
+  return HOME_CAMPUS_POINTS.map((point) => ({
+    ...point,
+    ...(liveSites.get(point.space_id) || {}),
+    x: point.x,
+    y: point.y,
+    site_name: (liveSites.get(point.space_id) || {}).site_name || point.site_name,
+    status: (liveSites.get(point.space_id) || {}).status || point.status,
+    semantic_focus: (liveSites.get(point.space_id) || {}).semantic_focus || point.semantic_focus,
+  }));
+}
+
+function mapMarkerClass(site) {
+  const risk = String(site.risk_level || "unknown").toLowerCase();
+  const status = String(site.status || "").toLowerCase();
+  if (risk === "high") return "map-high";
+  if (risk === "medium") return "map-medium";
+  if (site.space_id === ACTIVE_CAMPUS_SPACE_ID || status === "active" || status === "running") return "map-running";
+  return "map-planned";
 }
 
 function renderHomepage() {
@@ -1506,7 +1540,7 @@ function renderHomepage() {
 }
 
 function renderHomeStats() {
-  const sites = state.campusSites || [];
+  const sites = homeCampusSites();
   const metrics = state.learningScorecard?.metrics || {};
   const derived = state.learningScorecard?.derived || {};
   const highRiskCount = sites.filter((site) => site.risk_level === "high").length;
@@ -1517,33 +1551,68 @@ function renderHomeStats() {
   setText("#homeSiteCount", sites.length || "-");
   setText("#homeHighRiskCount", highRiskCount);
   setText("#homeCommandCount", metrics.commands_generated ?? 0);
-  setText("#homeAckRate", formatRate(derived.ack_success_rate));
+  setText("#homeAckRate", ackRateDisplay(metrics, derived));
+  setText("#homeAckHint", Number(metrics.acks_received || 0) ? `${metrics.ack_success ?? 0}/${metrics.acks_received ?? 0} 已确认` : "虚拟设备 ACK 后更新");
 }
 
 function renderHomeSceneCards() {
   const container = $("#homeSceneCards");
   if (!container) return;
-  const sites = state.campusSites || [];
+  const sites = homeCampusSites();
   if (!sites.length) {
     container.innerHTML = `<div class="empty compact">等待校园场景配置</div>`;
     return;
   }
-  container.innerHTML = sites.map((site) => `
-    <article class="home-scene-card ${riskClass(site.risk_level)}">
-      <div class="home-scene-top">
-        <strong>${escapeHtml(site.site_name || site.space_id)}</strong>
-        <span>${escapeHtml(siteStatusLabel(site.status))}</span>
-      </div>
-      <small>${escapeHtml(site.space_id || "-")}</small>
-      <dl>
-        <div><dt>风险</dt><dd>${escapeHtml(site.risk_level || "unknown")}</dd></div>
-        <div><dt>更新</dt><dd>${escapeHtml(timeOnly(site.updated_at) || "-")}</dd></div>
-        <div><dt>命令</dt><dd>${escapeHtml(site.recent_command_count ?? 0)}</dd></div>
-        <div><dt>场景</dt><dd>${escapeHtml(site.active_scene_id || "-")}</dd></div>
-      </dl>
-      <p>${escapeHtml(site.semantic_focus || "")}</p>
+  const markers = sites.map((site) => `
+    <button
+      type="button"
+      class="campus-map-marker ${escapeHtml(mapMarkerClass(site))} ${site.space_id === ACTIVE_CAMPUS_SPACE_ID ? "current" : ""}"
+      style="left:${Number(site.x || 50)}%;top:${Number(site.y || 50)}%;"
+      aria-label="${escapeHtml(site.site_name || site.space_id)}"
+    >
+      <span class="marker-dot"></span>
+      <span class="marker-label">${escapeHtml(site.site_name || site.space_id)}</span>
+      <span class="marker-popover">
+        <strong>${escapeHtml(site.site_name || site.space_id || "unknown")}</strong>
+        <small>${escapeHtml(site.space_id || "unknown")}</small>
+        <em>风险 ${escapeHtml(site.risk_level || "unknown")}</em>
+        <em>更新 ${escapeHtml(timeOnly(site.updated_at) || "unknown")}</em>
+        <em>命令 ${escapeHtml(site.recent_command_count ?? 0)}</em>
+        <b>${escapeHtml(site.semantic_focus || "semantic_focus unknown")}</b>
+      </span>
+    </button>
+  `).join("");
+  const rows = sites.map((site) => `
+    <article class="campus-map-row ${site.space_id === ACTIVE_CAMPUS_SPACE_ID ? "current" : ""}">
+      <strong>${escapeHtml(site.site_name || site.space_id)}</strong>
+      <span>${escapeHtml(siteStatusLabel(site.status))}</span>
+      <span class="${escapeHtml(mapMarkerClass(site))}">${escapeHtml(site.risk_level || "unknown")}</span>
+      <span>${escapeHtml(site.recent_command_count ?? 0)}</span>
     </article>
   `).join("");
+  container.innerHTML = `
+    <div class="campus-map-canvas">
+      <div class="map-green map-green-a"></div>
+      <div class="map-green map-green-b"></div>
+      <div class="map-building map-building-a"></div>
+      <div class="map-building map-building-b"></div>
+      <div class="map-building map-building-c"></div>
+      <div class="map-plaza"></div>
+      <div class="map-road map-road-main"></div>
+      <div class="map-road map-road-cross"></div>
+      <div class="map-road map-road-ring"></div>
+      ${markers}
+    </div>
+    <div class="campus-map-list">
+      <div class="campus-map-list-head">
+        <span>场景名</span>
+        <span>状态</span>
+        <span>risk</span>
+        <span>命令</span>
+      </div>
+      ${rows}
+    </div>
+  `;
 }
 
 function renderHomeLearningMetrics() {
@@ -1552,18 +1621,21 @@ function renderHomeLearningMetrics() {
   const metrics = state.learningScorecard?.metrics || {};
   const derived = state.learningScorecard?.derived || {};
   const items = [
-    ["累计语义帧", metrics.total_frames ?? 0],
-    ["高风险帧", metrics.high_risk_frames ?? 0],
-    ["命令生成数", metrics.commands_generated ?? 0],
-    ["仲裁通过数", metrics.commands_approved ?? 0],
-    ["仲裁抑制数", metrics.commands_suppressed ?? 0],
-    ["ACK 成功率", formatRate(derived.ack_success_rate)],
-    ["未匹配 ACK", metrics.acks_unmatched ?? 0],
+    ["累计语义帧", metrics.total_frames ?? 0, ""],
+    ["高风险帧", metrics.high_risk_frames ?? 0, ""],
+    ["命令生成数", metrics.commands_generated ?? 0, "highlight"],
+    ["仲裁通过数", metrics.commands_approved ?? 0, "highlight"],
+    ["仲裁抑制数", metrics.commands_suppressed ?? 0, ""],
+    ["ACK 成功率", ackRateDisplay(metrics, derived), "highlight"],
+    ["未匹配 ACK", metrics.acks_unmatched ?? 0, ""],
+    ["多源融合帧", metrics.multimodal_frames ?? 0, ""],
+    ["状态变化触发", metrics.agent_runs_by_state_change ?? 0, ""],
   ];
-  container.innerHTML = items.map(([label, value]) => `
-    <article>
+  container.innerHTML = items.map(([label, value, tone]) => `
+    <article class="${escapeHtml(tone)}">
       <span>${escapeHtml(label)}</span>
       <strong>${escapeHtml(value)}</strong>
+      ${label === "ACK 成功率" && !Number(metrics.acks_received || 0) ? `<small>等待虚拟设备确认</small>` : ""}
     </article>
   `).join("");
 }
@@ -1684,7 +1756,7 @@ function renderVirtualCommands() {
     const params = command.command?.params || {};
     const ack = commandAck(command);
     return `
-      <article class="command-card">
+      <article class="command-card ${ack ? "acked" : "pending"}">
         <div class="command-card-head">
           <strong>${escapeHtml(command.target_id || "-")}</strong>
           <span>${escapeHtml(commandType(command))}</span>

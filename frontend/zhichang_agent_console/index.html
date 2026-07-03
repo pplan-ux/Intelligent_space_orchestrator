@@ -36,6 +36,11 @@
         <p>校园空间智能中枢</p>
         <h2>丁香智场</h2>
         <strong>感知校园 · 理解场景 · 协同行动</strong>
+        <div class="hero-chip-row" aria-label="platform capabilities">
+          <span>多场景运行</span>
+          <span>状态变化触发</span>
+          <span>虚拟设备闭环</span>
+        </div>
         <div class="home-actions">
           <button type="button" class="primary" data-navigate-page="monitor">进入运行监测</button>
           <button type="button" data-scroll-target="homeCampusScenes">查看校园场景</button>
@@ -49,7 +54,7 @@
           <div><span>接入场景数</span><strong id="homeSiteCount">-</strong></div>
           <div><span>高风险场景</span><strong id="homeHighRiskCount">-</strong></div>
           <div><span>已生成命令</span><strong id="homeCommandCount">-</strong></div>
-          <div><span>ACK 成功率</span><strong id="homeAckRate">-</strong></div>
+          <div><span>ACK 成功率</span><strong id="homeAckRate">-</strong><small id="homeAckHint">虚拟设备 ACK 后更新</small></div>
         </div>
       </div>
     </section>
@@ -72,7 +77,7 @@
         <p>校园场景</p>
         <h3>多场景运行地图</h3>
       </div>
-      <div id="homeSceneCards" class="home-scene-grid"></div>
+      <div id="homeSceneCards" class="campus-map-module"></div>
     </section>
 
     <section class="home-section">
@@ -80,14 +85,18 @@
         <p>空间智能闭环</p>
         <h3>从感知到反馈</h3>
       </div>
-      <div class="loop-rail">
-        <article><strong>多源数据</strong><span>视频、环境、能耗、消费、人数、设备状态</span></article>
-        <article><strong>场景语义</strong><span>匿名化、聚合化、结构化</span></article>
-        <article><strong>校园状态</strong><span>多场景 world state</span></article>
-        <article><strong>Agent 判断</strong><span>风险识别与策略选择</span></article>
-        <article><strong>行动指令</strong><span>设备、人员、系统协同</span></article>
-        <article><strong>ACK 反馈</strong><span>执行确认与异常回流</span></article>
-        <article><strong>学习评估</strong><span>减少重复提醒，提升响应质量</span></article>
+      <div class="loop-rail loop-orbit" aria-label="空间智能闭环">
+        <div class="loop-center">
+          <strong>Campus World State</strong>
+          <span>校园状态中枢</span>
+        </div>
+        <article class="loop-node node-1"><strong>多源数据</strong><span>视频 / 环境 / WiFi / 能耗</span></article>
+        <article class="loop-node node-2"><strong>场景语义</strong><span>匿名化聚合</span></article>
+        <article class="loop-node node-3"><strong>校园状态</strong><span>多场景状态</span></article>
+        <article class="loop-node node-4"><strong>Agent 判断</strong><span>风险与策略</span></article>
+        <article class="loop-node node-5"><strong>行动指令</strong><span>设备 / 人员 / 系统</span></article>
+        <article class="loop-node node-6"><strong>ACK 反馈</strong><span>执行确认</span></article>
+        <article class="loop-node node-7"><strong>学习评估</strong><span>闭环质量</span></article>
       </div>
     </section>
 
@@ -96,7 +105,7 @@
         <p>运行学习指数</p>
         <h3>闭环质量摘要</h3>
       </div>
-      <div id="homeLearningMetrics" class="learning-grid"></div>
+      <div id="homeLearningMetrics" class="quality-grid"></div>
     </section>
   </main>
 
