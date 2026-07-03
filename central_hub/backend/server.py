@@ -60,7 +60,11 @@ sock = Sock(app)
 
 @app.after_request
 def disable_agent_console_cache(response):
-    if request.path.startswith("/agent-console") or request.path.startswith("/console"):
+    if (
+        request.path.startswith("/agent-console")
+        or request.path.startswith("/console")
+        or request.path.startswith("/virtual-device")
+    ):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
@@ -3400,6 +3404,7 @@ def get_device_commands(target_id: str):
     limit = request.args.get("limit", 20, type=int)
     after_message_id = request.args.get("after_message_id")
     command_type = request.args.get("command_type")
+    include_acked = str(request.args.get("include_acked") or "").strip().lower() in {"1", "true", "yes", "on"}
     commands = [cmd for cmd in command_history if cmd.get("target_id") == target_id]
     if command_type:
         commands = [cmd for cmd in commands if (cmd.get("command") or {}).get("type") == command_type]
@@ -3408,7 +3413,14 @@ def get_device_commands(target_id: str):
             if command.get("message_id") == after_message_id:
                 commands = commands[index + 1:]
                 break
-    return jsonify({"target_id": target_id, "commands": commands[-limit:], "total": len(commands)})
+    if not include_acked:
+        commands = [cmd for cmd in commands if not cmd.get("latest_device_ack")]
+    return jsonify({
+        "target_id": target_id,
+        "commands": commands[-limit:],
+        "total": len(commands),
+        "include_acked": include_acked,
+    })
 
 
 @app.route("/api/device/ack", methods=["POST"])
@@ -3633,6 +3645,10 @@ def serve_deck():
 @app.route("/console")
 def serve_agent_console():
     return send_from_directory(str(AGENT_CONSOLE_DIR), "index.html")
+
+@app.route("/virtual-device")
+def serve_virtual_device_console():
+    return send_from_directory(str(AGENT_CONSOLE_DIR), "device.html")
 
 @app.route("/agent-console/assets/<path:filename>")
 @app.route("/console/assets/<path:filename>")

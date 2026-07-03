@@ -715,6 +715,20 @@ textarea {
   gap: 12px;
 }
 
+.card-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card-actions button {
+  min-height: 30px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
 .frame-grid,
 .semantic-grid,
 .trace-summary {
@@ -905,6 +919,266 @@ textarea {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: #fbfdff;
+}
+
+.device-console-body {
+  overflow: auto;
+  min-height: 100vh;
+  background: #f7faff;
+}
+
+.device-shell {
+  width: min(1180px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 28px 0 36px;
+}
+
+.device-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.8fr);
+  gap: 18px;
+  align-items: stretch;
+  padding: 22px;
+  border: 1px solid rgba(0, 83, 117, 0.14);
+  border-radius: 8px;
+  background: linear-gradient(135deg, #ffffff 0%, #eef8ff 68%, rgba(124, 58, 237, 0.1) 100%);
+}
+
+.device-hero p,
+.device-panel-head p {
+  margin: 0;
+  color: var(--blue-bright);
+  font: 700 12px/1.2 var(--font-mono);
+  text-transform: uppercase;
+}
+
+.device-hero h1 {
+  margin: 6px 0;
+  color: var(--blue);
+  font: 900 32px/1.15 var(--font-display);
+}
+
+.device-hero strong,
+.device-hero span {
+  display: block;
+}
+
+.device-hero strong {
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.device-hero span {
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+.device-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.device-status-grid article {
+  min-height: 82px;
+  padding: 13px;
+  border: 1px solid rgba(0, 83, 117, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.device-status-grid span {
+  color: var(--text-muted);
+  font: 11px/1.2 var(--font-mono);
+}
+
+.device-status-grid strong {
+  margin-top: 8px;
+  color: var(--blue);
+  font: 800 22px/1.1 var(--font-mono);
+}
+
+.device-status-grid strong.ok {
+  color: #075f45;
+}
+
+.device-status-grid strong.bad {
+  color: #8f1d2c;
+}
+
+.device-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.device-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px;
+  color: var(--text-primary);
+}
+
+.device-switch input {
+  width: 18px;
+  height: 18px;
+}
+
+.device-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--blue);
+  text-decoration: none;
+  background: #fff;
+}
+
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.device-panel {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(0, 83, 117, 0.14);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.device-panel-head,
+.device-command-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.device-panel-head h2 {
+  margin: 4px 0 0;
+  color: var(--text-primary);
+  font-size: 19px;
+  line-height: 1.2;
+}
+
+.device-online {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  border-radius: 999px;
+  color: #075f45;
+  background: #e6f7ef;
+  font: 700 11px/1 var(--font-mono);
+}
+
+.device-meta,
+.device-command-card dl {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0 0;
+}
+
+.device-meta {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.device-meta div,
+.device-command-card dl div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.device-meta .wide {
+  grid-column: 1 / -1;
+}
+
+.device-meta dt,
+.device-command-card dt {
+  color: var(--text-muted);
+  font: 11px/1.3 var(--font-mono);
+}
+
+.device-meta dd,
+.device-command-card dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.device-command-list {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.device-command-card {
+  padding: 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: #fbfdff;
+}
+
+.device-command-card.pending {
+  border-color: rgba(0, 157, 224, 0.34);
+  background: rgba(0, 157, 224, 0.05);
+}
+
+.device-command-card.acked {
+  opacity: 0.84;
+}
+
+.device-command-top strong {
+  color: var(--blue);
+  font: 800 13px/1.2 var(--font-mono);
+}
+
+.device-command-top span {
+  padding: 4px 7px;
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: rgba(0, 83, 117, 0.07);
+  font: 700 11px/1 var(--font-mono);
+}
+
+.device-command-top span.ok {
+  color: #075f45;
+  background: #e6f7ef;
+}
+
+.device-command-top span.warn {
+  color: #7a4b00;
+  background: #fff4da;
+}
+
+.device-command-top span.bad {
+  color: #8f1d2c;
+  background: #ffe8ec;
+}
+
+.device-command-card p {
+  margin: 8px 0 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.device-command-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
 }
 
 .command-card-head strong {
@@ -1742,6 +2016,11 @@ textarea {
     grid-template-columns: 1fr;
   }
 
+  .device-hero,
+  .device-grid {
+    grid-template-columns: 1fr;
+  }
+
   .capability-grid,
   .home-scene-grid,
   .learning-grid,
@@ -1795,6 +2074,8 @@ textarea {
   .frame-grid,
   .semantic-grid,
   .fusion-grid,
+  .device-status-grid,
+  .device-meta,
   .trace-summary,
   .arbiter-tags,
   .capability-grid,
@@ -1807,6 +2088,21 @@ textarea {
 
   .video-control-panel {
     grid-template-columns: 1fr;
+  }
+
+  .device-shell {
+    width: min(100% - 20px, 1180px);
+    padding-top: 12px;
+  }
+
+  .device-hero h1 {
+    font-size: 24px;
+  }
+
+  .device-toolbar,
+  .device-command-actions {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .trajectory-list {

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>丁香智场 · 虚拟设备端</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/agent-console/style.css">
+</head>
+<body class="device-console-body">
+  <main class="device-shell">
+    <header class="device-hero">
+      <div>
+        <p>Virtual device ACK terminal</p>
+        <h1>丁香智场 · 虚拟设备端</h1>
+        <strong>模拟电子屏、广播、运营通知与事件日志的 ACK 反馈终端</strong>
+        <span>这里模拟真实设备或人员端。收到中枢命令后，可确认执行并回传 ACK。</span>
+      </div>
+      <div class="device-status-grid">
+        <article>
+          <span>中枢状态</span>
+          <strong id="deviceHubStatus">checking</strong>
+        </article>
+        <article>
+          <span>pending</span>
+          <strong id="devicePendingCount">0</strong>
+        </article>
+        <article>
+          <span>ACK success</span>
+          <strong id="deviceAckSuccess">0</strong>
+        </article>
+        <article>
+          <span>ACK failed</span>
+          <strong id="deviceAckFailed">0</strong>
+        </article>
+      </div>
+    </header>
+
+    <section class="device-toolbar">
+      <label class="device-switch">
+        <input id="autoAckLoggerToggle" type="checkbox">
+        <span>自动确认事件日志</span>
+      </label>
+      <button id="ackAllButton" type="button" class="primary">一键确认全部 pending</button>
+      <button id="enableNotificationButton" type="button">启用桌面通知</button>
+      <a class="device-link" href="/agent-console/monitor">返回运行监测</a>
+      <span id="notificationStatus" class="mini-badge">通知未启用</span>
+    </section>
+
+    <section id="devicePanels" class="device-grid" aria-live="polite"></section>
+  </main>
+
+  <div id="deviceToast" class="toast"></div>
+  <script src="/agent-console/device.js"></script>
+</body>
+</html>

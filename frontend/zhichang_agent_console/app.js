@@ -1847,6 +1847,7 @@ function bindEvents() {
   bind("#startVideoSessionButton", "click", startVideoSession);
   bind("#stopVideoSessionButton", "click", stopVideoSession);
   bind("#refreshVideoSessionButton", "click", refreshVideoSessionStatus);
+  bind("#openVirtualDeviceButton", "click", () => window.open("/virtual-device", "_blank", "noopener"));
   bind("#sendTextButton", "click", sendCurrentText);
   bind("#sendFrameButton", "click", sendCurrentJson);
   bind("#sendGoalButton", "click", submitOperatorGoal);
