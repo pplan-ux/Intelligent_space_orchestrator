@@ -3,15 +3,15 @@
   "metrics": {
     "total_frames": 13,
     "high_risk_frames": 9,
-    "commands_generated": 16,
-    "commands_approved": 16,
+    "commands_generated": 17,
+    "commands_approved": 17,
     "commands_suppressed": 0,
-    "acks_received": 3,
-    "ack_success": 2,
+    "acks_received": 4,
+    "ack_success": 3,
     "ack_failed": 0,
     "acks_unmatched": 1,
     "duplicate_commands_suppressed": 0,
-    "operator_notice_count": 3,
+    "operator_notice_count": 4,
     "false_positive_reports": 0,
     "missed_risk_reports": 0,
     "video_frames_processed": 13,
@@ -19,67 +19,28 @@
     "agent_runs_by_state_change": 10,
     "commands_suppressed_by_no_state_change": 3,
     "multimodal_frames": 7,
-    "fusion_risk_upgrades": 3
+    "fusion_risk_upgrades": 3,
+    "prediction_requests": 1,
+    "prediction_high_pressure_forecasts": 0,
+    "predicted_space_switches": 0,
+    "feedback_received": 1,
+    "feedback_accurate": 1,
+    "feedback_partly_accurate": 0,
+    "feedback_inaccurate": 0,
+    "actions_taken": 0,
+    "observed_improvement_minutes_total": 0,
+    "observed_improvement_minutes_count": 0,
+    "seat_release_feedback_count": 0,
+    "crowd_relief_feedback_count": 0
   },
   "derived": {
-    "ack_success_rate": 0.6667,
+    "ack_success_rate": 0.75,
     "duplicate_command_rate": 0.0,
-    "command_per_high_risk_frame": 1.7778,
-    "state_change_rate": 0.7692
+    "command_per_high_risk_frame": 1.8889,
+    "state_change_rate": 0.7692,
+    "avg_observed_improvement_minutes": 0
   },
   "recent_events": [
-    {
-      "event_type": "commands_approved",
-      "payload": {
-        "space_id": "demo_campus_gate_stop",
-        "frame_id": "ssf_micro_scene_1783009360208",
-        "count": 0,
-        "operator_notice_count": 0
-      },
-      "recorded_at": "2026-07-03T00:22:40.221+08:00"
-    },
-    {
-      "event_type": "commands_suppressed",
-      "payload": {
-        "space_id": "demo_campus_gate_stop",
-        "frame_id": "ssf_micro_scene_1783009360208",
-        "count": 0,
-        "duplicate_count": 0,
-        "no_state_change_count": 0
-      },
-      "recorded_at": "2026-07-03T00:22:40.221+08:00"
-    },
-    {
-      "event_type": "video_frame_ingested",
-      "payload": {
-        "space_id": "demo_campus_gate_stop",
-        "frame_id": "ssf_micro_scene_1783009514769",
-        "frame_index": 1,
-        "frame_count": 1,
-        "video_name": "demo.mp4"
-      },
-      "recorded_at": "2026-07-03T00:25:14.773+08:00"
-    },
-    {
-      "event_type": "state_changed",
-      "payload": {
-        "space_id": "demo_campus_gate_stop",
-        "frame_id": "ssf_micro_scene_1783009514769",
-        "risk_phase": "high",
-        "state_signature": "state_8eaf30384f4458d9",
-        "scene_stage_transition": "initial_to_high"
-      },
-      "recorded_at": "2026-07-03T00:25:14.774+08:00"
-    },
-    {
-      "event_type": "scene_frame_ingested",
-      "payload": {
-        "space_id": "demo_campus_gate_stop",
-        "frame_id": "ssf_micro_scene_1783009514769",
-        "risk_level": "high"
-      },
-      "recorded_at": "2026-07-03T00:25:14.774+08:00"
-    },
     {
       "event_type": "agent_triggered_state_change",
       "payload": {
@@ -913,6 +874,76 @@
         "source": "api_device_ack"
       },
       "recorded_at": "2026-07-03T12:22:06.014+08:00"
+    },
+    {
+      "event_type": "prediction_requested",
+      "payload": {
+        "site_id": "dining_hall_shared_space",
+        "prediction_type": "dining_space_flex",
+        "horizon_minutes": 30,
+        "forecast": {
+          "predicted_occupancy_rate": 0.596,
+          "predicted_idle_seats": 73,
+          "predicted_seat_pressure": "medium",
+          "predicted_flexible_space_mode": "transition",
+          "recommended_switch_in_minutes": 20,
+          "estimated_clearance_minutes": 27,
+          "confidence": 0.8
+        },
+        "source": "dispatch"
+      },
+      "recorded_at": "2026-07-03T18:58:51.548+08:00"
+    },
+    {
+      "event_type": "commands_generated",
+      "payload": {
+        "space_id": "dining_hall_shared_space",
+        "frame_id": "dining_space_flex_dining_hall_shared_space_0b06a7521e56",
+        "count": 1,
+        "source": "dining_prediction_dispatch"
+      },
+      "recorded_at": "2026-07-03T18:58:51.550+08:00"
+    },
+    {
+      "event_type": "commands_approved",
+      "payload": {
+        "space_id": "dining_hall_shared_space",
+        "frame_id": "dining_space_flex_dining_hall_shared_space_0b06a7521e56",
+        "count": 1,
+        "operator_notice_count": 1,
+        "source": "dining_prediction_dispatch"
+      },
+      "recorded_at": "2026-07-03T18:58:51.551+08:00"
+    },
+    {
+      "event_type": "ack_received",
+      "payload": {
+        "message_id": "cmd_agent_1783076331548_1",
+        "target_id": "virtual_operator_notice",
+        "status": "ok",
+        "stage": "simulated_done",
+        "source": "api_device_ack"
+      },
+      "recorded_at": "2026-07-03T18:59:20.801+08:00"
+    },
+    {
+      "event_type": "action_feedback_received",
+      "payload": {
+        "message_id": "cmd_agent_1783076331548_1",
+        "target_id": "virtual_operator_notice",
+        "target_type": "virtual_operator",
+        "space_id": "dining_hall_shared_space",
+        "scenario_id": "dining_space_flex_prediction",
+        "command_type": "notify",
+        "accuracy": "accurate",
+        "action_taken": false,
+        "observed_improvement_minutes": null,
+        "outcome_type": "no_action_needed",
+        "operator_note": "",
+        "state_signature": "0b06a7521e5657f0b3ef43df0579ac3b8e865348",
+        "prediction_id": "dining_space_flex_dining_hall_shared_space_0b06a7521e56"
+      },
+      "recorded_at": "2026-07-03T18:59:20.802+08:00"
     }
   ]
 }

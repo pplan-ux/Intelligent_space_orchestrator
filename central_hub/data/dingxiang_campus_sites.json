@@ -18,12 +18,12 @@
       "semantic_focus": "排队长度、候车拥挤、车辆到达"
     },
     {
-      "space_id": "dining_hall_entrance",
-      "site_name": "食堂入口",
-      "scene_type": "campus_queue_space",
-      "status": "planned",
-      "sensor_adapter": "sample",
-      "semantic_focus": "排队溢出、通道阻塞、人群聚集"
+      "space_id": "dining_hall_shared_space",
+      "site_name": "食堂共享区",
+      "scene_type": "campus_dining_shared_space",
+      "status": "prediction_demo",
+      "sensor_adapter": "synthetic_prediction",
+      "semantic_focus": "座位占用、闲置座位、消费强度、WiFi 人数、空间模式"
     },
     {
       "space_id": "library_plaza",

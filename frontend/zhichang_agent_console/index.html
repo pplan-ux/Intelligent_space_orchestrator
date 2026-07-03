@@ -41,6 +41,14 @@
           <span>状态变化触发</span>
           <span>虚拟设备闭环</span>
         </div>
+        <div class="hero-loop-strip" aria-label="空间智能闭环">
+          <span>多源感知</span>
+          <span>场景语义</span>
+          <span>Agent 判断</span>
+          <span>行动指令</span>
+          <span>ACK 反馈</span>
+          <span>学习优化</span>
+        </div>
         <div class="home-actions">
           <button type="button" class="primary" data-navigate-page="monitor">进入运行监测</button>
           <button type="button" data-scroll-target="homeCampusScenes">查看校园场景</button>
@@ -50,12 +58,6 @@
         <img id="heroImage" data-src="/agent-console/assets/hit-main-building.jpg" alt="哈工大主楼">
         <span id="heroFallbackLabel" class="hero-fallback-label">哈工大主楼视觉位</span>
         <small id="heroImageCredit">图片来源：hit.edu.cn，仅用于本地原型展示</small>
-        <div class="hero-status-grid">
-          <div><span>接入场景数</span><strong id="homeSiteCount">-</strong></div>
-          <div><span>高风险场景</span><strong id="homeHighRiskCount">-</strong></div>
-          <div><span>已生成命令</span><strong id="homeCommandCount">-</strong></div>
-          <div><span>ACK 成功率</span><strong id="homeAckRate">-</strong><small id="homeAckHint">虚拟设备 ACK 后更新</small></div>
-        </div>
       </div>
     </section>
 
@@ -80,24 +82,16 @@
       <div id="homeSceneCards" class="campus-map-module"></div>
     </section>
 
-    <section class="home-section">
+    <section id="homeDiningPrediction" class="home-section prediction-section">
       <div class="home-section-head">
-        <p>空间智能闭环</p>
-        <h3>从感知到反馈</h3>
-      </div>
-      <div class="loop-rail loop-orbit" aria-label="空间智能闭环">
-        <div class="loop-center">
-          <strong>Campus World State</strong>
-          <span>校园状态中枢</span>
+        <div>
+          <p>空间灵活置换预测</p>
+          <h3>食堂共享区 · 座位紧张度预测</h3>
         </div>
-        <article class="loop-node node-1"><strong>多源数据</strong><span>视频 / 环境 / WiFi / 能耗</span></article>
-        <article class="loop-node node-2"><strong>场景语义</strong><span>匿名化聚合</span></article>
-        <article class="loop-node node-3"><strong>校园状态</strong><span>多场景状态</span></article>
-        <article class="loop-node node-4"><strong>Agent 判断</strong><span>风险与策略</span></article>
-        <article class="loop-node node-5"><strong>行动指令</strong><span>设备 / 人员 / 系统</span></article>
-        <article class="loop-node node-6"><strong>ACK 反馈</strong><span>执行确认</span></article>
-        <article class="loop-node node-7"><strong>学习评估</strong><span>闭环质量</span></article>
+        <span class="demo-data-badge">演示数据</span>
       </div>
+      <div id="diningPredictionBody" class="prediction-module"></div>
+      <small class="prediction-footnote">当前为合成历史数据，用于展示预测模块能力。</small>
     </section>
 
     <section class="home-section">
@@ -129,8 +123,8 @@
           <span>shuttle_bus_stop / coming soon</span>
         </button>
         <button type="button" class="campus-scene disabled" disabled>
-          <strong>食堂入口</strong>
-          <span>dining_hall_entrance / coming soon</span>
+          <strong>食堂共享区</strong>
+          <span>dining_hall_shared_space / prediction demo</span>
         </button>
         <button type="button" class="campus-scene disabled" disabled>
           <strong>图书馆前广场</strong>
@@ -175,6 +169,7 @@
         <span id="riskBadge" class="risk-badge risk-low">risk -</span>
       </div>
 
+      <div id="gateMonitorView" class="monitor-scene-view active">
       <section class="monitor-card sensor-card">
         <div class="card-head">
           <div>
@@ -280,9 +275,39 @@
           <pre id="rawJsonBody" class="detail-json">{}</pre>
         </details>
       </section>
+      </div>
+
+      <div id="diningMonitorView" class="monitor-scene-view">
+        <section class="monitor-card dining-monitor-card">
+          <div class="card-head">
+            <div>
+              <p>Dining space prediction loop</p>
+              <h3>食堂共享区 · 预测行动闭环</h3>
+            </div>
+            <span class="demo-data-badge">演示数据</span>
+          </div>
+          <div id="diningMonitorBody" class="dining-monitor-body"></div>
+          <div class="dining-dispatch-actions">
+            <button id="dispatchDiningPredictionButton" type="button" class="primary">生成食堂行动建议</button>
+            <a href="/virtual-device" target="_blank" rel="noopener">打开虚拟设备端</a>
+            <span id="diningDispatchStatus" class="mini-badge">waiting</span>
+          </div>
+        </section>
+      </div>
     </section>
 
     <aside class="campus-side">
+      <section class="monitor-card prediction-compact-card">
+        <div class="card-head">
+          <div>
+            <p>Dining prediction</p>
+            <h3>食堂共享区预测</h3>
+          </div>
+          <button id="viewDiningPredictionButton" type="button">查看首页预测</button>
+        </div>
+        <div id="monitorDiningPredictionBody" class="prediction-compact-body"></div>
+      </section>
+
       <section class="monitor-card">
         <div class="card-head">
           <div>

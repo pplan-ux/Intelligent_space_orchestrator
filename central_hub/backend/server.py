@@ -36,6 +36,7 @@ from flask_sock import Sock
 from abc_square_client import ABCSquareAPIError, ABCSquareClient, load_abc_square_config
 from agent_planner import AgentPlanner, SCENARIO_DEFINITIONS
 from campus_command_arbiter import CampusCommandArbiter
+from dingxiang_prediction import predict_dining_space_flex
 from scene_command_policy import (
     MICRO_SCENE_ID,
     micro_scene_risk_level,
@@ -144,12 +145,25 @@ DEFAULT_LEARNING_SCORECARD = {
         "commands_suppressed_by_no_state_change": 0,
         "multimodal_frames": 0,
         "fusion_risk_upgrades": 0,
+        "prediction_requests": 0,
+        "prediction_high_pressure_forecasts": 0,
+        "predicted_space_switches": 0,
+        "feedback_received": 0,
+        "feedback_accurate": 0,
+        "feedback_partly_accurate": 0,
+        "feedback_inaccurate": 0,
+        "actions_taken": 0,
+        "observed_improvement_minutes_total": 0,
+        "observed_improvement_minutes_count": 0,
+        "seat_release_feedback_count": 0,
+        "crowd_relief_feedback_count": 0,
     },
     "derived": {
         "ack_success_rate": 0,
         "duplicate_command_rate": 0,
         "command_per_high_risk_frame": 0,
         "state_change_rate": 0,
+        "avg_observed_improvement_minutes": 0,
     },
     "recent_events": [],
 }
@@ -168,6 +182,8 @@ def _recompute_learning_derived() -> None:
     derived["duplicate_command_rate"] = round((int(metrics.get("duplicate_commands_suppressed") or 0) / commands_generated), 4) if commands_generated else 0
     derived["command_per_high_risk_frame"] = round((int(metrics.get("commands_approved") or 0) / high_risk_frames), 4) if high_risk_frames else 0
     derived["state_change_rate"] = round((int(metrics.get("state_changes_detected") or 0) / video_frames_processed), 4) if video_frames_processed else 0
+    improvement_count = int(metrics.get("observed_improvement_minutes_count") or 0)
+    derived["avg_observed_improvement_minutes"] = round((float(metrics.get("observed_improvement_minutes_total") or 0) / improvement_count), 2) if improvement_count else 0
 
 
 def _save_learning_scorecard() -> None:
@@ -221,6 +237,36 @@ def record_learning_event(event_type: str, payload: Optional[Mapping[str, Any]] 
         add("multimodal_frames")
     elif event_type == "fusion_risk_upgrade":
         add("fusion_risk_upgrades")
+    elif event_type == "prediction_requested":
+        add("prediction_requests")
+        forecast = payload.get("forecast") if isinstance(payload.get("forecast"), Mapping) else {}
+        if str(forecast.get("predicted_seat_pressure") or "").lower() == "high":
+            add("prediction_high_pressure_forecasts")
+        if str(forecast.get("predicted_flexible_space_mode") or "").lower() in {"study_social", "cleaning"}:
+            add("predicted_space_switches")
+    elif event_type == "action_feedback_received":
+        add("feedback_received")
+        accuracy = str(payload.get("accuracy") or "").lower()
+        if accuracy == "accurate":
+            add("feedback_accurate")
+        elif accuracy == "partly_accurate":
+            add("feedback_partly_accurate")
+        elif accuracy == "inaccurate":
+            add("feedback_inaccurate")
+        if bool(payload.get("action_taken")):
+            add("actions_taken")
+        try:
+            improvement_minutes = float(payload.get("observed_improvement_minutes"))
+        except (TypeError, ValueError):
+            improvement_minutes = 0
+        if improvement_minutes > 0:
+            metrics["observed_improvement_minutes_total"] = float(metrics.get("observed_improvement_minutes_total") or 0) + improvement_minutes
+            add("observed_improvement_minutes_count")
+        outcome_type = str(payload.get("outcome_type") or "").lower()
+        if outcome_type == "seat_release":
+            add("seat_release_feedback_count")
+        elif outcome_type == "crowd_relief":
+            add("crowd_relief_feedback_count")
 
     event = {
         "event_type": event_type,
@@ -853,6 +899,22 @@ def record_ack_memory(ack: Dict[str, Any], command: Optional[Dict[str, Any]], *,
         f"{scenario_id or 'unknown_scenario'} -> {target_id} / {command_type} "
         f"finished with {status}"
     )
+    telemetry = ack.get("telemetry") if isinstance(ack.get("telemetry"), Mapping) else {}
+    feedback = telemetry.get("feedback") if isinstance(telemetry.get("feedback"), Mapping) else None
+    evidence = {
+        "ack_kind": ack_kind,
+        "message_id": ack.get("message_id"),
+        "task_id": ack.get("task_id"),
+        "target_id": target_id,
+        "command_type": command_type,
+        "status": status,
+        "stage": ack.get("stage"),
+        "executed_steps": ack.get("executed_steps", []),
+        "simulated": ack.get("simulated", False),
+        "error": ack.get("error"),
+    }
+    if feedback:
+        evidence["feedback"] = dict(feedback)
     return append_agent_memory({
         "layer": "execution_feedback",
         "memory_chain": "execution_chain",
@@ -860,18 +922,7 @@ def record_ack_memory(ack: Dict[str, Any], command: Optional[Dict[str, Any]], *,
         "scenario_id": scenario_id,
         "summary": summary,
         "triggers": triggers,
-        "evidence": {
-            "ack_kind": ack_kind,
-            "message_id": ack.get("message_id"),
-            "task_id": ack.get("task_id"),
-            "target_id": target_id,
-            "command_type": command_type,
-            "status": status,
-            "stage": ack.get("stage"),
-            "executed_steps": ack.get("executed_steps", []),
-            "simulated": ack.get("simulated", False),
-            "error": ack.get("error"),
-        },
+        "evidence": evidence,
     })
 
 
@@ -2737,6 +2788,194 @@ def get_dingxiang_learning_scorecard_route():
     return jsonify(learning_scorecard)
 
 
+@app.route("/api/dingxiang/prediction/dining-space", methods=["GET"])
+def get_dingxiang_dining_space_prediction_route():
+    site_id = request.args.get("site_id") or "dining_hall_shared_space"
+    horizon_minutes = request.args.get("horizon_minutes", 30, type=int) or 30
+    try:
+        prediction = predict_dining_space_flex(site_id=site_id, horizon_minutes=horizon_minutes)
+    except FileNotFoundError:
+        return jsonify({"ok": False, "error": "prediction_demo_data_not_found", "site_id": site_id}), 404
+    if str(request.args.get("record_metrics") or "").strip().lower() in {"1", "true", "yes", "on"}:
+        record_learning_event(
+            "prediction_requested",
+            {
+                "site_id": prediction.get("site_id"),
+                "prediction_type": prediction.get("prediction_type"),
+                "horizon_minutes": prediction.get("horizon_minutes"),
+                "forecast": prediction.get("forecast") or {},
+            },
+        )
+    prediction["ok"] = True
+    return jsonify(prediction)
+
+
+DINING_PREDICTION_SCENARIO_ID = "dining_space_flex_prediction"
+
+
+def _dining_recommendation_command(
+    recommendation: Mapping[str, Any],
+    prediction: Mapping[str, Any],
+    *,
+    index: int,
+) -> Dict[str, Any]:
+    forecast = prediction.get("forecast") if isinstance(prediction.get("forecast"), Mapping) else {}
+    current_state = prediction.get("current_state") if isinstance(prediction.get("current_state"), Mapping) else {}
+    target = str(recommendation.get("target") or "log").lower()
+    level = str(recommendation.get("level") or "info").lower()
+    target_mapping = {
+        "display": ("virtual_display_board", "virtual_display", "show_message"),
+        "operator": ("virtual_operator_notice", "virtual_operator", "notify"),
+        "log": ("virtual_event_logger", "virtual_logger", "log_event"),
+        "cleaning": ("virtual_operator_notice", "virtual_operator", "notify"),
+        "lighting": ("virtual_operator_notice", "virtual_operator", "notify"),
+        "music": ("virtual_event_logger", "virtual_logger", "log_event"),
+    }
+    target_id, target_type, command_type = target_mapping.get(target, target_mapping["log"])
+    message = str(recommendation.get("message") or "食堂共享区预测建议已生成。")
+    priority = "medium" if level in {"action", "attention"} else "low"
+    params = {
+        "message": message,
+        "reason": "食堂共享区座位紧张度与空间灵活置换预测",
+        "priority": priority,
+        "source": "dining_space_prediction_mvp",
+        "prediction_id": prediction.get("prediction_id"),
+        "state_signature": prediction.get("state_signature"),
+        "site_id": prediction.get("site_id"),
+        "site_name": prediction.get("site_name"),
+        "horizon_minutes": prediction.get("horizon_minutes"),
+        "predicted_seat_pressure": forecast.get("predicted_seat_pressure"),
+        "predicted_idle_seats": forecast.get("predicted_idle_seats"),
+        "predicted_occupancy_rate": forecast.get("predicted_occupancy_rate"),
+        "predicted_flexible_space_mode": forecast.get("predicted_flexible_space_mode"),
+        "recommended_switch_in_minutes": forecast.get("recommended_switch_in_minutes"),
+        "current_flexible_space_mode": current_state.get("flexible_space_mode"),
+        "recommendation_target": target,
+        "recommendation_level": level,
+        "recommendation_index": index,
+    }
+    return {
+        "target_id": target_id,
+        "target_type": target_type,
+        "command": {"type": command_type, "params": params},
+        "ack_required": True,
+        "timeout_ms": 45000,
+    }
+
+
+def _commands_for_prediction_signature(prediction: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    prediction_id = str(prediction.get("prediction_id") or "")
+    state_signature = str(prediction.get("state_signature") or "")
+    matches: List[Dict[str, Any]] = []
+    for command in command_history:
+        if command.get("scenario_id") != DINING_PREDICTION_SCENARIO_ID:
+            continue
+        params = ((command.get("command") or {}).get("params") or {})
+        if prediction_id and params.get("prediction_id") == prediction_id:
+            matches.append(command)
+        elif state_signature and params.get("state_signature") == state_signature:
+            matches.append(command)
+    return matches
+
+
+@app.route("/api/dingxiang/prediction/dining-space/dispatch", methods=["POST"])
+def dispatch_dingxiang_dining_space_prediction_route():
+    data = request.get_json(silent=True) or {}
+    site_id = data.get("site_id") or request.args.get("site_id") or "dining_hall_shared_space"
+    horizon_minutes = data.get("horizon_minutes") or request.args.get("horizon_minutes", 30, type=int) or 30
+    try:
+        prediction = predict_dining_space_flex(site_id=site_id, horizon_minutes=int(horizon_minutes))
+    except FileNotFoundError:
+        return jsonify({"ok": False, "error": "prediction_demo_data_not_found", "site_id": site_id}), 404
+
+    existing_commands = _commands_for_prediction_signature(prediction)
+    if existing_commands:
+        record_learning_event(
+            "commands_suppressed",
+            {
+                "space_id": site_id,
+                "frame_id": prediction.get("prediction_id"),
+                "count": 1,
+                "duplicate_count": 1,
+            },
+        )
+        prediction["ok"] = True
+        return jsonify({
+            "ok": True,
+            "status": "already_dispatched",
+            "suppressed_by_same_prediction": True,
+            "prediction": prediction,
+            "commands": [],
+            "existing_message_ids": [command.get("message_id") for command in existing_commands],
+            "command_count": 0,
+        })
+
+    recommendations = [
+        item
+        for item in prediction.get("recommendations", [])
+        if isinstance(item, Mapping)
+    ]
+    run_id = f"dining_prediction_dispatch_{int(time.time() * 1000)}"
+    planned_commands = [
+        _dining_recommendation_command(item, prediction, index=index)
+        for index, item in enumerate(recommendations, start=1)
+    ]
+    commands = [
+        materialize_agent_command(
+            planned,
+            run_id=run_id,
+            space_id=site_id,
+            scenario_id=DINING_PREDICTION_SCENARIO_ID,
+            index=index,
+        )
+        for index, planned in enumerate(planned_commands, start=1)
+    ]
+    if commands:
+        command_history.extend(commands)
+    dispatch_results = [maybe_dispatch_direct_http(command) for command in commands]
+    record_learning_event(
+        "prediction_requested",
+        {
+            "site_id": prediction.get("site_id"),
+            "prediction_type": prediction.get("prediction_type"),
+            "horizon_minutes": prediction.get("horizon_minutes"),
+            "forecast": prediction.get("forecast") or {},
+            "source": "dispatch",
+        },
+    )
+    record_learning_event(
+        "commands_generated",
+        {
+            "space_id": site_id,
+            "frame_id": prediction.get("prediction_id"),
+            "count": len(commands),
+            "source": "dining_prediction_dispatch",
+        },
+    )
+    record_learning_event(
+        "commands_approved",
+        {
+            "space_id": site_id,
+            "frame_id": prediction.get("prediction_id"),
+            "count": len(commands),
+            "operator_notice_count": sum(1 for command in commands if command.get("target_id") == "virtual_operator_notice"),
+            "source": "dining_prediction_dispatch",
+        },
+    )
+    result = {
+        "ok": True,
+        "status": "dispatched",
+        "run_id": run_id,
+        "prediction": {**prediction, "ok": True},
+        "commands": commands,
+        "command_count": len(commands),
+        "dispatch_results": dispatch_results,
+    }
+    event_stream.append({"type": "dining_prediction_dispatch", "result": result, "time_ms": int(time.time() * 1000)})
+    broadcast("device_command", {"commands": commands, "dispatch_results": dispatch_results, "source": "dining_prediction_dispatch"})
+    return jsonify(result)
+
+
 def _video_session_snapshot() -> Dict[str, Any]:
     with video_session_lock:
         sessions = [dict(item) for item in video_session_store.values()]
@@ -3486,12 +3725,34 @@ def ingest_device_ack():
             "source": "api_device_ack",
         },
     )
+    telemetry = ack.get("telemetry") if isinstance(ack.get("telemetry"), Mapping) else {}
+    feedback = telemetry.get("feedback") if isinstance(telemetry.get("feedback"), Mapping) else None
+    feedback_event = None
+    if feedback:
+        command_params = ((matched_command.get("command") or {}).get("params") or {})
+        feedback_payload = {
+            "message_id": ack.get("message_id"),
+            "target_id": ack.get("target_id"),
+            "target_type": ack.get("target_type"),
+            "space_id": matched_command.get("space_id"),
+            "scenario_id": matched_command.get("scenario_id"),
+            "command_type": (matched_command.get("command") or {}).get("type"),
+            "accuracy": feedback.get("accuracy"),
+            "action_taken": bool(feedback.get("action_taken")),
+            "observed_improvement_minutes": feedback.get("observed_improvement_minutes"),
+            "outcome_type": feedback.get("outcome_type"),
+            "operator_note": feedback.get("operator_note"),
+            "state_signature": command_params.get("state_signature"),
+            "prediction_id": command_params.get("prediction_id"),
+        }
+        feedback_event = record_learning_event("action_feedback_received", feedback_payload)
+        event_stream.append({"type": "action_feedback_received", "payload": feedback_payload, "time_ms": int(time.time() * 1000)})
     if target_id in connected_devices:
         connected_devices[target_id]["last_seen"] = datetime.now(CST).isoformat()
         connected_devices[target_id]["status"] = ack["status"]
     event_stream.append({"type": "device_ack", "result": ack, "memory_record": memory_record, "time_ms": int(time.time() * 1000)})
     broadcast("device_ack", ack)
-    return jsonify({"status": "received", "ack": ack, "memory_record": memory_record})
+    return jsonify({"status": "received", "ack": ack, "memory_record": memory_record, "feedback_event": feedback_event})
 
 
 @app.route("/api/device/ack/history", methods=["GET"])

@@ -203,6 +203,7 @@ contrib-v0.4.1-20260629-frontend-lihua-02
 - `POST /api/robot/ack`：机器人 ACK 回流
 - `POST /api/device/ack`：普通设备 ACK 回流
 - `GET /api/hermes/status`：内部 Agent runtime 状态。前端不展示 Hermes 名称，但该兼容路径保留给开发调试。
+- `GET /api/dingxiang/prediction/dining-space`：食堂共享区座位紧张度与空间灵活置换预测。
 
 更多协议说明见：
 
@@ -222,6 +223,16 @@ tools/fake_g1/
 - 路径导航、取冰水、ACK：属于智场同语桥接层或场地工具层，不伪装成官方 SDK 调用。
 
 Fake G1 是协议级替身，不是低层 DDS/SDK 模拟器。
+
+## 食堂共享区预测 MVP
+
+`central_hub/backend/dingxiang_prediction.py` 提供轻量规则预测模块，当前使用
+`central_hub/data/dingxiang_prediction_demo/dining_hall_shared_space_timeseries.json`
+中的合成历史数据。数据包含座位占用率、闲置座位、WiFi 人数估计、消费笔数、视频座位占用等级、课表阶段、天气、能耗和清洁可用性。
+
+该模块输出未来 30 分钟座位紧张度、闲置座位、空间模式与建议切换时间，用于展示丁香智场从“实时响应”扩展到“空间运营预判”的能力。它不调用 DeepSeek，不消耗 LLM API，也不是正式预测模型。
+
+后续可接入真实 WiFi、消费、课表、门禁、座位传感器、清洁工单和照明/音乐系统。
 
 ## 发布注意
 

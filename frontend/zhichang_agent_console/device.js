@@ -97,6 +97,24 @@ function showToast(message) {
   showToast.timer = window.setTimeout(() => toast.classList.remove("show"), 2200);
 }
 
+function feedbackForm(messageId) {
+  return Array.from(document.querySelectorAll("[data-feedback-form]"))
+    .find((form) => form.dataset.feedbackForm === messageId);
+}
+
+function collectFeedback(messageId) {
+  const form = feedbackForm(messageId);
+  const field = (name) => form?.querySelector(`[data-feedback-field="${name}"]`);
+  const improvementValue = field("observed_improvement_minutes")?.value || "";
+  return {
+    accuracy: field("accuracy")?.value || "accurate",
+    action_taken: Boolean(field("action_taken")?.checked),
+    observed_improvement_minutes: improvementValue ? Number(improvementValue) : null,
+    outcome_type: field("outcome_type")?.value || "no_action_needed",
+    operator_note: field("operator_note")?.value || "",
+  };
+}
+
 function ackPayload(command, status) {
   const failed = status === "failed";
   return {
@@ -110,6 +128,7 @@ function ackPayload(command, status) {
     telemetry: {
       device_console: "browser_virtual_device",
       operator: "local_demo",
+      feedback: collectFeedback(command.message_id),
     },
     executed_steps: failed ? [] : [
       "received_command",
@@ -215,10 +234,55 @@ function renderCommand(command) {
         <div><dt>reason</dt><dd>${escapeHtml(params.reason || "-")}</dd></div>
         <div><dt>scenario</dt><dd>${escapeHtml(command.scenario_id || "-")}</dd></div>
         <div><dt>space</dt><dd>${escapeHtml(command.space_id || "-")}</dd></div>
+        <div><dt>prediction</dt><dd>${escapeHtml(params.prediction_id || "-")}</dd></div>
+        <div><dt>mode</dt><dd>${escapeHtml(params.predicted_flexible_space_mode || "-")}</dd></div>
+        <div><dt>switch</dt><dd>${escapeHtml(params.recommended_switch_in_minutes == null ? "-" : `${params.recommended_switch_in_minutes} min`)}</dd></div>
         <div><dt>message_id</dt><dd>${escapeHtml(command.message_id || "-")}</dd></div>
         <div><dt>ACK 时间</dt><dd>${escapeHtml(timeOnly(ack?.device_time))}</dd></div>
       </dl>
       ${pending ? `
+        <details class="device-feedback" data-feedback-form="${escapeHtml(command.message_id)}">
+          <summary>执行结果反馈</summary>
+          <div class="device-feedback-grid">
+            <label>
+              <span>准确性</span>
+              <select data-feedback-field="accuracy">
+                <option value="accurate">accurate</option>
+                <option value="partly_accurate">partly_accurate</option>
+                <option value="inaccurate">inaccurate</option>
+              </select>
+            </label>
+            <label class="feedback-checkbox">
+              <input type="checkbox" data-feedback-field="action_taken">
+              <span>已采取行动</span>
+            </label>
+            <label>
+              <span>改善时间</span>
+              <select data-feedback-field="observed_improvement_minutes">
+                <option value="">未改善</option>
+                <option value="5">5 分钟</option>
+                <option value="10">10 分钟</option>
+                <option value="15">15 分钟</option>
+                <option value="30">30 分钟</option>
+              </select>
+            </label>
+            <label>
+              <span>结果类型</span>
+              <select data-feedback-field="outcome_type">
+                <option value="no_action_needed">no_action_needed</option>
+                <option value="crowd_relief">crowd_relief</option>
+                <option value="seat_release">seat_release</option>
+                <option value="table_cleaned">table_cleaned</option>
+                <option value="queue_reduced">queue_reduced</option>
+                <option value="false_alarm">false_alarm</option>
+              </select>
+            </label>
+            <label class="wide">
+              <span>operator_note</span>
+              <textarea rows="2" data-feedback-field="operator_note" placeholder="可选：记录现场反馈"></textarea>
+            </label>
+          </div>
+        </details>
         <div class="device-command-actions">
           <button type="button" class="primary" data-ack="ok" data-message-id="${escapeHtml(command.message_id)}">确认执行</button>
           <button type="button" data-ack="failed" data-message-id="${escapeHtml(command.message_id)}">执行失败</button>
