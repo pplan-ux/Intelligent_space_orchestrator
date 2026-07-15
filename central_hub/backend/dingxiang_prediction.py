@@ -12,6 +12,14 @@ from typing import Any, Dict, List, Mapping, Optional
 CST = timezone(timedelta(hours=8))
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "dingxiang_prediction_demo" / "dining_hall_shared_space_timeseries.json"
 DEFAULT_SITE_ID = "dining_hall_shared_space"
+SPACE_SWITCH_EVENING_PROFILE = "space_switch_evening"
+SPACE_MODE_LABELS = {
+    "dining": "就餐",
+    "transition": "过渡",
+    "study_social": "轻学习 / 交流",
+    "self_study_social": "自习优先 / 交流混合",
+    "cleaning": "清洁",
+}
 
 
 def _now_cst() -> datetime:
@@ -41,6 +49,13 @@ def load_prediction_demo_data(site_id: str = DEFAULT_SITE_ID) -> Dict[str, Any]:
     }
 
 
+def _profile_records(records: List[Dict[str, Any]], profile: Optional[str]) -> List[Dict[str, Any]]:
+    if not profile:
+        return records
+    matches = [item for item in records if str(item.get("profile") or "") == profile]
+    return matches or records
+
+
 def _minutes_of_day(record: Mapping[str, Any]) -> int:
     ts = _parse_timestamp(record.get("timestamp"))
     return ts.hour * 60 + ts.minute
@@ -60,6 +75,10 @@ def _record_at_or_after(records: List[Dict[str, Any]], *, day_type: str, minute:
     if future:
         return future[0]
     return same_day[-1]
+
+
+def _record_nearest(records: List[Dict[str, Any]], *, minute: int) -> Dict[str, Any]:
+    return min(records, key=lambda item: abs(_minutes_of_day(item) - minute))
 
 
 def _pressure(rate: float, idle_seats: int) -> str:
@@ -93,7 +112,10 @@ def _current_state(record: Mapping[str, Any]) -> Dict[str, Any]:
         "cleaning_staff_available",
         "flexible_space_mode",
     ]
-    return {key: record.get(key) for key in keys}
+    current = {key: record.get(key) for key in keys}
+    if "current_space_mode" in record:
+        current["current_space_mode"] = record.get("current_space_mode")
+    return current
 
 
 def _space_mode(
@@ -175,7 +197,140 @@ def _evidence(current: Mapping[str, Any], previous: Mapping[str, Any], forecast:
     return evidence
 
 
-def predict_dining_space_flex(site_id: str = DEFAULT_SITE_ID, horizon_minutes: int = 30) -> Dict[str, Any]:
+def _predict_space_switch_evening(site_id: str, horizon_minutes: int) -> Dict[str, Any]:
+    data = load_prediction_demo_data(site_id)
+    records = _profile_records(data["records"], SPACE_SWITCH_EVENING_PROFILE)
+    if not records:
+        raise FileNotFoundError(f"no demo records for {site_id}")
+
+    # Keep the demo stable and presentation-friendly while still deriving values from backend data.
+    current_minute = 18 * 60
+    current_record = _record_nearest(records, minute=current_minute)
+    forecast_record = _record_at_or_after(
+        records,
+        day_type=str(current_record.get("day_type") or "weekday"),
+        minute=min(24 * 60 - 1, current_minute + int(horizon_minutes or 30)),
+    )
+    previous_record = _record_nearest(records, minute=max(0, current_minute - 20))
+
+    current = _current_state(current_record)
+    if "current_space_mode" not in current:
+        current["current_space_mode"] = current.get("flexible_space_mode") or "dining"
+    predicted_rate = float(forecast_record.get("occupancy_rate") or current.get("occupancy_rate") or 0)
+    predicted_idle = int(forecast_record.get("idle_seats") or current.get("idle_seats") or 0)
+    switch_minutes = int(current_record.get("recommended_switch_in_minutes") or 20)
+    switch_time = str(current_record.get("recommended_switch_time") or "18:20")
+    duration = int(current_record.get("estimated_duration_minutes") or 90)
+    mode = str(current_record.get("predicted_flexible_space_mode") or "self_study_social")
+    mode_label = str(current_record.get("predicted_flexible_space_mode_label") or SPACE_MODE_LABELS.get(mode) or mode)
+    confidence = float(current_record.get("confidence") or 0.86)
+    occupancy_delta = round(float(current_record.get("occupancy_rate") or 0) - float(previous_record.get("occupancy_rate") or 0), 3)
+    tx_delta = int(current_record.get("transaction_count") or 0) - int(previous_record.get("transaction_count") or 0)
+    wifi_delta = int(current_record.get("wifi_people_count") or 0) - int(previous_record.get("wifi_people_count") or 0)
+
+    forecast = {
+        "horizon_minutes": int(horizon_minutes or 30),
+        "predicted_occupancy_rate": round(predicted_rate, 3),
+        "predicted_idle_seats": predicted_idle,
+        "predicted_seat_pressure": _pressure(predicted_rate, predicted_idle),
+        "predicted_flexible_space_mode": mode,
+        "predicted_flexible_space_mode_label": mode_label,
+        "recommended_switch_in_minutes": switch_minutes,
+        "recommended_switch_time": switch_time,
+        "estimated_duration_minutes": duration,
+        "estimated_clearance_minutes": duration,
+        "confidence": round(confidence, 2),
+    }
+    occupancy_series = [item.get("occupancy_rate") for item in records]
+    transaction_series = [item.get("transaction_count") for item in records]
+    trend = {
+        "direction": "down",
+        "occupancy_delta_15min": occupancy_delta,
+        "wifi_people_delta_15min": wifi_delta,
+        "transaction_delta_15min": tx_delta,
+        "seat_pressure_direction": "down",
+        "space_mode_direction": "switch_to_self_study_social",
+        "occupancy_rate_series": occupancy_series,
+        "transaction_count_series": transaction_series,
+    }
+    signature_payload = {
+        "site_id": site_id,
+        "demo_profile": SPACE_SWITCH_EVENING_PROFILE,
+        "horizon_minutes": int(horizon_minutes or 30),
+        "current_state": {
+            "occupancy_rate": current.get("occupancy_rate"),
+            "idle_seats": current.get("idle_seats"),
+            "wifi_people_count": current.get("wifi_people_count"),
+            "transaction_count": current.get("transaction_count"),
+            "current_space_mode": current.get("current_space_mode"),
+        },
+        "forecast": forecast,
+        "trend": trend,
+    }
+    state_signature = hashlib.sha1(
+        json.dumps(signature_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+    return {
+        "site_id": site_id,
+        "site_name": current_record.get("site_name") or "食堂共享区",
+        "demo_profile": SPACE_SWITCH_EVENING_PROFILE,
+        "data_source": "synthetic_demo_timeseries_backend",
+        "prediction_type": "dining_space_flex",
+        "prediction_id": f"dining_space_flex_{site_id}_{SPACE_SWITCH_EVENING_PROFILE}_{state_signature[:12]}",
+        "state_signature": state_signature,
+        "horizon_minutes": int(horizon_minutes or 30),
+        "metadata": data.get("metadata") or {},
+        "current_state": current,
+        "forecast": forecast,
+        "trend": trend,
+        "recommendations": [
+            {
+                "action_type": "space_mode_switch",
+                "target": "dining_hall_shared_space",
+                "message": "开启静音自习模式，保留西侧共享区。",
+                "priority": "medium",
+                "level": "action",
+            },
+            {
+                "action_type": "lighting_music_adjust",
+                "target": "dining_hall_shared_space",
+                "message": "灯光调为柔和模式，背景音乐切换为低干扰模式。",
+                "priority": "low",
+                "level": "info",
+            },
+            {
+                "action_type": "cleaning_prepare",
+                "target": "dining_hall_shared_space",
+                "message": "提醒清洁人员优先整理空置桌面。",
+                "priority": "medium",
+                "level": "action",
+            },
+        ],
+        "evidence": [
+            "座位占用率连续下降",
+            "消费笔数下降，午餐高峰接近结束",
+            "WiFi 人数仍稳定，适合学习/交流",
+            "闲置座位超过阈值",
+        ],
+        "recent_series": [
+            {
+                "timestamp": item.get("timestamp"),
+                "occupancy_rate": item.get("occupancy_rate"),
+                "idle_seats": item.get("idle_seats"),
+                "transaction_count": item.get("transaction_count"),
+                "wifi_people_count": item.get("wifi_people_count"),
+            }
+            for item in records
+        ],
+        "generated_at": _now_cst().isoformat(timespec="milliseconds"),
+    }
+
+
+def predict_dining_space_flex(site_id: str = DEFAULT_SITE_ID, horizon_minutes: int = 30, demo_profile: Optional[str] = None) -> Dict[str, Any]:
+    if demo_profile == SPACE_SWITCH_EVENING_PROFILE:
+        return _predict_space_switch_evening(site_id, horizon_minutes)
+
     data = load_prediction_demo_data(site_id)
     records = data["records"]
     if not records:

@@ -44,3 +44,9 @@ tools/micro_scene_sensor/cache/
 tools/micro_scene_sensor/input_videos/*.mp4
 tools/micro_scene_sensor/cache/video_frames/
 tools/micro_scene_sensor/cache/uploads/
+node_modules/
+artifacts/ui/
+playwright-report/
+test-results/
+artifacts/
+*:Zone.Identifier

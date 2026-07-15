@@ -7,6 +7,8 @@ const DEFAULT_SMART_PLUG_IP = "192.168.1.156";
 const DEFAULT_PLUG_TCP_ENDPOINT = "192.168.1.50:8798";
 const GATE_CAMPUS_SPACE_ID = "demo_campus_gate_stop";
 const DINING_CAMPUS_SPACE_ID = "dining_hall_shared_space";
+const DINING_DEMO_PROFILE = "space_switch_evening";
+const DINING_PREDICTION_URL = `/api/dingxiang/prediction/dining-space?horizon_minutes=30&demo_profile=${DINING_DEMO_PROFILE}`;
 const ACTIVE_CAMPUS_SPACE_ID = GATE_CAMPUS_SPACE_ID;
 const VIRTUAL_TARGET_PREFIX = "virtual_";
 const VIRTUAL_OUTPUT_CATEGORY = "virtual_micro_scene";
@@ -1171,7 +1173,7 @@ async function refreshAll() {
       fetchOptionalJson("/api/campus/arbiter/status", null),
       fetchOptionalJson("/api/dingxiang/learning-scorecard", null),
       fetchOptionalJson("/api/micro-scene/video-session/status", null),
-      fetchOptionalJson("/api/dingxiang/prediction/dining-space?horizon_minutes=30", null),
+      fetchOptionalJson(DINING_PREDICTION_URL, null),
     ]);
     state.turns = turns.turns || [];
     state.conversation = conversation.messages || [];
@@ -1194,16 +1196,9 @@ async function refreshAll() {
     setStatus($("#modelStatus"), provider.model ? `${provider.provider} / ${provider.model}` : "模型未配置", provider.api_key_configured ? "ok" : "bad");
     setStatus($("#policyStatus"), `${latestMode.mode || "fast_planner"} · thinking ${thinking}${llmStatus ? ` · ${llmStatus}` : ""}`, thinking === "enabled" ? "warn" : "ok");
 
-    renderWorldState();
-    renderMonitorSceneViews();
-    renderCampusSites();
-    renderArbiterStatus();
-    renderLearningScorecard();
+    renderMonitorPage();
     renderVideoSessionStatus();
     renderHomepage();
-    renderMonitorDiningPrediction();
-    renderTrajectory();
-    renderInspector();
     if (state.page === "output") {
       refreshSprayGatewayStatus(true);
     }
@@ -1443,17 +1438,21 @@ function initHeroImage() {
   const heroImage = $("#heroImage");
   const heroVisual = $("#heroVisual");
   if (!heroImage || !heroVisual) return;
+  const homePage = $("#homePage");
 
   heroImage.onload = () => {
     heroVisual.classList.add("has-image");
     heroVisual.classList.remove("no-image");
+    homePage?.classList.remove("no-image");
   };
   heroImage.onerror = () => {
+    console.warn("dx-campus-showcase image failed to load");
     heroVisual.classList.add("no-image");
     heroVisual.classList.remove("has-image");
+    homePage?.classList.add("no-image");
   };
   const source = heroImage.dataset.src || heroImage.getAttribute("src");
-  if (source) heroImage.src = `${source}${source.includes("?") ? "&" : "?"}t=${Date.now()}`;
+  if (source && heroImage.getAttribute("src") !== source) heroImage.src = source;
   if (heroImage.complete && heroImage.naturalWidth > 0) heroImage.onload();
 }
 
@@ -1547,117 +1546,93 @@ function mapMarkerClass(site) {
 }
 
 function renderHomepage() {
-  renderHomeStats();
-  renderHomeSceneCards();
-  renderDiningPrediction();
   renderHomeLearningMetrics();
-}
-
-function renderHomeStats() {
-  const sites = homeCampusSites();
-  const metrics = state.learningScorecard?.metrics || {};
-  const derived = state.learningScorecard?.derived || {};
-  const highRiskCount = sites.filter((site) => site.risk_level === "high").length;
-  const setText = (selector, value) => {
-    const node = $(selector);
-    if (node) node.textContent = value;
-  };
-  setText("#homeSiteCount", sites.length || "-");
-  setText("#homeHighRiskCount", highRiskCount);
-  setText("#homeCommandCount", metrics.commands_generated ?? 0);
-  setText("#homeAckRate", ackRateDisplay(metrics, derived));
-  setText("#homeAckHint", Number(metrics.acks_received || 0) ? `${metrics.ack_success ?? 0}/${metrics.acks_received ?? 0} 已确认` : "虚拟设备 ACK 后更新");
-}
-
-function renderHomeSceneCards() {
-  const container = $("#homeSceneCards");
-  if (!container) return;
-  const sites = homeCampusSites();
-  if (!sites.length) {
-    container.innerHTML = `<div class="empty compact">等待校园场景配置</div>`;
-    return;
-  }
-  const markers = sites.map((site) => `
-    <button
-      type="button"
-      class="campus-map-marker ${escapeHtml(mapMarkerClass(site))} ${site.space_id === ACTIVE_CAMPUS_SPACE_ID ? "current" : ""}"
-      style="left:${Number(site.x || 50)}%;top:${Number(site.y || 50)}%;"
-      aria-label="${escapeHtml(site.site_name || site.space_id)}"
-    >
-      <span class="marker-dot"></span>
-      <span class="marker-label">${escapeHtml(site.site_name || site.space_id)}</span>
-      <span class="marker-popover">
-        <strong>${escapeHtml(site.site_name || site.space_id || "unknown")}</strong>
-        <small>${escapeHtml(site.space_id || "unknown")}</small>
-        <em>风险 ${escapeHtml(site.risk_level || "unknown")}</em>
-        <em>更新 ${escapeHtml(timeOnly(site.updated_at) || "unknown")}</em>
-        <em>命令 ${escapeHtml(site.recent_command_count ?? 0)}</em>
-        <b>${escapeHtml(site.semantic_focus || "semantic_focus unknown")}</b>
-      </span>
-    </button>
-  `).join("");
-  const rows = sites.map((site) => `
-    <article class="campus-map-row ${site.space_id === ACTIVE_CAMPUS_SPACE_ID ? "current" : ""}">
-      <strong>${escapeHtml(site.site_name || site.space_id)}</strong>
-      <span>${escapeHtml(siteStatusLabel(site.status))}</span>
-      <span class="${escapeHtml(mapMarkerClass(site))}">${escapeHtml(site.risk_level || "unknown")}</span>
-      <span>${escapeHtml(site.recent_command_count ?? 0)}</span>
-    </article>
-  `).join("");
-  container.innerHTML = `
-    <div class="campus-map-canvas">
-      <div class="map-green map-green-a"></div>
-      <div class="map-green map-green-b"></div>
-      <div class="map-building map-building-a"></div>
-      <div class="map-building map-building-b"></div>
-      <div class="map-building map-building-c"></div>
-      <div class="map-plaza"></div>
-      <div class="map-road map-road-main"></div>
-      <div class="map-road map-road-cross"></div>
-      <div class="map-road map-road-ring"></div>
-      ${markers}
-    </div>
-    <div class="campus-map-list">
-      <div class="campus-map-list-head">
-        <span>场景名</span>
-        <span>状态</span>
-        <span>risk</span>
-        <span>命令</span>
-      </div>
-      ${rows}
-    </div>
-  `;
+  renderDiningPrediction();
 }
 
 function renderHomeLearningMetrics() {
   const container = $("#homeLearningMetrics");
   if (!container) return;
-  const metrics = state.learningScorecard?.metrics || {};
-  const derived = state.learningScorecard?.derived || {};
+  const scorecard = state.learningScorecard || {};
+  const metrics = scorecard.metrics || {};
+  const derived = scorecard.derived || {};
+  const ackRate = ratioToPercent(derived.ack_success_rate ?? metrics.ack_success_rate);
+  const avgImprove = derived.avg_observed_improvement_minutes ?? metrics.avg_observed_improvement_minutes;
   const items = [
-    ["累计语义帧", metrics.total_frames ?? 0, ""],
-    ["高风险帧", metrics.high_risk_frames ?? 0, ""],
-    ["命令生成数", metrics.commands_generated ?? 0, "highlight"],
-    ["仲裁通过数", metrics.commands_approved ?? 0, "highlight"],
-    ["仲裁抑制数", metrics.commands_suppressed ?? 0, ""],
-    ["ACK 成功率", ackRateDisplay(metrics, derived), "highlight"],
-    ["未匹配 ACK", metrics.acks_unmatched ?? 0, ""],
-    ["多源融合帧", metrics.multimodal_frames ?? 0, ""],
-    ["状态变化触发", metrics.agent_runs_by_state_change ?? 0, ""],
-    ["反馈样本", metrics.feedback_received ?? 0, ""],
-    ["反馈准确", metrics.feedback_accurate ?? 0, ""],
-    ["已采取行动", metrics.actions_taken ?? 0, "highlight"],
-    ["平均改善", `${derived.avg_observed_improvement_minutes ?? 0} min`, ""],
-    ["释放座位反馈", metrics.seat_release_feedback_count ?? 0, ""],
-    ["人群缓解反馈", metrics.crowd_relief_feedback_count ?? 0, ""],
+    {
+      label: "命令生成",
+      value: metrics.commands_generated ?? "—",
+      hint: "Agent 输出",
+    },
+    {
+      label: "ACK 成功率",
+      value: Number.isFinite(ackRate) ? `${Math.round(ackRate)}%` : "待反馈",
+      hint: Number(metrics.acks_received || 0) ? `${metrics.ack_success ?? 0}/${metrics.acks_received ?? 0} 已确认` : "等待设备确认",
+    },
+    {
+      label: "反馈样本",
+      value: metrics.feedback_received ?? "—",
+      hint: "学习闭环",
+    },
+    {
+      label: "平均改善时间",
+      value: avgImprove == null ? "—" : `${avgImprove} min`,
+      hint: avgImprove ? "观测改善" : "待积累",
+    },
   ];
-  container.innerHTML = items.map(([label, value, tone]) => `
-    <article class="${escapeHtml(tone)}">
-      <span>${escapeHtml(label)}</span>
-      <strong>${escapeHtml(value)}</strong>
-      ${label === "ACK 成功率" && !Number(metrics.acks_received || 0) ? `<small>等待虚拟设备确认</small>` : ""}
-    </article>
-  `).join("");
+  container.innerHTML = `
+    ${items.map((item) => `
+      <article class="dx-overlay-metric">
+        <span class="dx-overlay-metric-label">${escapeHtml(item.label)}</span>
+        <strong class="dx-overlay-metric-value">${escapeHtml(item.value)}</strong>
+        <small class="dx-overlay-metric-note">${escapeHtml(item.hint)}</small>
+      </article>
+    `).join("")}
+  `;
+}
+
+function ratioToPercent(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return Number.NaN;
+  return Math.max(0, Math.min(100, number <= 1 ? number * 100 : number));
+}
+
+function scaledGauge(value, target = 100) {
+  const number = Number(value || 0);
+  if (!Number.isFinite(number) || number <= 0) return 10;
+  return Math.max(12, Math.min(96, (number / Math.max(target, 1)) * 100));
+}
+
+function iconSvg(paths) {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+}
+
+function iconCommand() {
+  return iconSvg(`<path d="M4 12 20 4l-5 16-3-6-8-2Z"/><path d="m12 14 3-4"/>`);
+}
+
+function iconShield() {
+  return iconSvg(`<path d="M12 3 5 6v5c0 4.2 2.8 7.8 7 10 4.2-2.2 7-5.8 7-10V6l-7-3Z"/><path d="m8.8 12 2.2 2.2 4.5-5"/>`);
+}
+
+function iconCheck() {
+  return iconSvg(`<circle cx="12" cy="12" r="8"/><path d="m8.5 12.2 2.2 2.2 4.8-5"/>`);
+}
+
+function iconFeedback() {
+  return iconSvg(`<path d="M6 5h12v14H6z"/><path d="M9 8h6M9 12h6M9 16h3"/>`);
+}
+
+function iconClock() {
+  return iconSvg(`<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>`);
+}
+
+function iconPeople() {
+  return iconSvg(`<circle cx="9" cy="8" r="3"/><circle cx="16" cy="9" r="2.4"/><path d="M4 20c.7-3.4 2.5-5.2 5-5.2s4.3 1.8 5 5.2"/><path d="M13.5 15.5c2.6.2 4.3 1.7 4.8 4.5"/>`);
+}
+
+function iconChair() {
+  return iconSvg(`<path d="M8 4h7a2 2 0 0 1 2 2v7H8V4Z"/><path d="M6 10h2v9M17 13h2v6M7 19h11"/>`);
 }
 
 function percentText(value) {
@@ -1670,6 +1645,7 @@ function modeLabel(mode) {
     dining: "就餐",
     transition: "过渡",
     study_social: "轻学习/交流",
+    self_study_social: "自习优先 / 交流混合",
     cleaning: "清洁",
   })[mode] || mode || "-";
 }
@@ -1719,94 +1695,116 @@ function renderPredictionTrend(series = []) {
   `;
 }
 
+function trendFromRecentSeries(series = []) {
+  const rows = Array.isArray(series) ? series : [];
+  return {
+    occupancy_rate_series: rows.map((item) => item?.occupancy_rate),
+    transaction_count_series: rows.map((item) => item?.transaction_count),
+  };
+}
+
+function normalizedPolyline(values, { width = 560, height = 150, left = 42, right = 28, top = 28, bottom = 26, min = 0, max = 1, normalizer } = {}) {
+  const series = values.map((value) => Number(value)).filter((value) => Number.isFinite(value));
+  if (!series.length) return "";
+  const span = Math.max(series.length - 1, 1);
+  const range = Math.max(max - min, 0.001);
+  return series.map((value, index) => {
+    const normalizedValue = typeof normalizer === "function" ? normalizer(value) : value;
+    const x = left + (index / span) * (width - left - right);
+    const y = height - bottom - ((normalizedValue - min) / range) * (height - top - bottom);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+}
+
+function renderDiningTrendSvg(trend = {}, options = {}) {
+  const isMonitor = options.variant === "monitor";
+  const width = isMonitor ? 640 : 560;
+  const height = isMonitor ? 260 : 150;
+  const bounds = isMonitor
+    ? { width, height, left: 54, right: 36, top: 36, bottom: 38 }
+    : { width, height, left: 42, right: 28, top: 28, bottom: 26 };
+  const occupancy = Array.isArray(trend.occupancy_rate_series) ? trend.occupancy_rate_series.map(Number) : [];
+  const transactions = Array.isArray(trend.transaction_count_series) ? trend.transaction_count_series.map(Number) : [];
+  const hasOccupancy = occupancy.some((value) => Number.isFinite(value));
+  const maxTx = Math.max(...transactions.filter((value) => Number.isFinite(value)), 1);
+  const occupancyLine = hasOccupancy ? normalizedPolyline(occupancy, { ...bounds, min: 0, max: 1, normalizer: (value) => value > 1 ? value / 100 : value }) : "";
+  const txLine = transactions.some((value) => Number.isFinite(value))
+    ? normalizedPolyline(transactions, { ...bounds, min: 0, max: maxTx })
+    : "";
+  const lastOccupancy = occupancy.slice().reverse().find((value) => Number.isFinite(value));
+  let lastIndex = occupancy.length - 1;
+  while (lastIndex > 0 && !Number.isFinite(occupancy[lastIndex])) lastIndex -= 1;
+  const lastX = bounds.left + (Math.max(lastIndex, 0) / Math.max(occupancy.length - 1, 1)) * (width - bounds.left - bounds.right);
+  const lastRatio = Number(lastOccupancy || 0) > 1 ? Number(lastOccupancy || 0) / 100 : Number(lastOccupancy || 0);
+  const lastY = height - bounds.bottom - lastRatio * (height - bounds.top - bounds.bottom);
+  const title = options.title || "占用率趋势（今日）";
+  const plotRight = width - bounds.right;
+  const plotBottom = height - bounds.bottom;
+  const plotMidY = bounds.top + (plotBottom - bounds.top) / 2;
+  const xTickY = height - (isMonitor ? 14 : 6);
+  const labelFont = isMonitor ? 12 : 10;
+  const titleFont = isMonitor ? 12 : 10;
+  const lineWidth = isMonitor ? 4 : 3;
+  const legendY = isMonitor ? 20 : 14;
+  const legendX = isMonitor ? width - 270 : width - 238;
+  const valueX = Math.min(lastX + 8, width - bounds.right - 44);
+  const valueY = Math.max(lastY - 8, bounds.top + 9);
+  return `
+    <svg class="dx-dining-trend-svg ${escapeHtml(options.variant || "")}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="${isMonitor ? "xMidYMid meet" : "none"}" role="img" aria-label="食堂共享区占用率与消费笔数趋势" style="--trend-line-width:${lineWidth};--trend-transaction-width:${Math.max(lineWidth - 0.4, 2.4)};--trend-label-size:${labelFont}px;--trend-title-size:${titleFont}px">
+      <rect class="dx-trend-bg" x="0" y="0" width="${width}" height="${height}" rx="8" />
+      <text class="dx-trend-title" x="${bounds.left}" y="${isMonitor ? 22 : 16}">${escapeHtml(title)}</text>
+      <g class="dx-trend-legend">
+        <line x1="${legendX}" y1="${legendY}" x2="${legendX + 24}" y2="${legendY}" class="occupancy" />
+        <text x="${legendX + 30}" y="${legendY + 3}">座位占用率</text>
+        <line x1="${legendX + 116}" y1="${legendY}" x2="${legendX + 140}" y2="${legendY}" class="transaction" />
+        <text x="${legendX + 146}" y="${legendY + 3}">消费笔数</text>
+      </g>
+      <path class="dx-trend-grid" d="M${bounds.left} ${bounds.top} H${plotRight} M${bounds.left} ${plotMidY.toFixed(1)} H${plotRight} M${bounds.left} ${plotBottom} H${plotRight}" />
+      <g class="dx-trend-y-axis">
+        <text x="${isMonitor ? 12 : 8}" y="${bounds.top + 4}">100%</text>
+        <text x="${isMonitor ? 20 : 14}" y="${plotMidY + 4}">50%</text>
+        <text x="${isMonitor ? 28 : 20}" y="${plotBottom + 4}">0%</text>
+      </g>
+      ${occupancyLine ? `<polyline class="dx-trend-line occupancy" points="${escapeHtml(occupancyLine)}" />` : ""}
+      ${txLine ? `<polyline class="dx-trend-line transaction" points="${escapeHtml(txLine)}" />` : ""}
+      ${hasOccupancy ? `<circle class="dx-trend-end" cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="4.5" />
+      <text class="dx-trend-value" x="${valueX.toFixed(1)}" y="${valueY.toFixed(1)}">${escapeHtml(`${Math.round(ratioToPercent(lastOccupancy))}%`)}</text>` : `<text class="dx-trend-empty" x="${width / 2 - 48}" y="${height / 2 + 4}">等待预测趋势数据</text>`}
+      <g class="dx-trend-axis">
+        <text x="${bounds.left}" y="${xTickY}">00:00</text>
+        <text x="${(bounds.left + (plotRight - bounds.left) * 0.25 - 13).toFixed(1)}" y="${xTickY}">06:00</text>
+        <text x="${(bounds.left + (plotRight - bounds.left) * 0.5 - 13).toFixed(1)}" y="${xTickY}">12:00</text>
+        <text x="${(bounds.left + (plotRight - bounds.left) * 0.75 - 13).toFixed(1)}" y="${xTickY}">18:00</text>
+        <text x="${plotRight - 26}" y="${xTickY}">24:00</text>
+      </g>
+    </svg>
+  `;
+}
+
 function renderDiningPrediction() {
   const container = $("#diningPredictionBody");
   if (!container) return;
   const payload = state.diningPrediction;
   if (!payload || payload.ok === false) {
-    container.innerHTML = `<div class="empty compact wide">等待食堂共享区预测数据</div>`;
+    container.innerHTML = `<div class="empty compact">等待食堂共享区预测数据</div>`;
     return;
   }
-  const current = payload.current_state || {};
   const forecast = payload.forecast || {};
-  const trend = payload.trend || {};
   const recommendations = payload.recommendations || [];
-  const evidence = payload.evidence || [];
+  const primaryRecommendation = recommendations[0];
+  const switchText = forecast.recommended_switch_time || "等待预测";
+  const durationText = forecast.estimated_duration_minutes == null ? "预计时长 —" : `预计时长 ${forecast.estimated_duration_minutes} min`;
+  const actionText = primaryRecommendation?.message || "等待食堂运营预测";
   container.innerHTML = `
-    <section class="prediction-panel">
-      <div class="prediction-panel-head">
-        <span>当前状态</span>
-        <strong>${escapeHtml(payload.site_name || "食堂共享区")}</strong>
-      </div>
-      <div class="prediction-metric-grid">
-        ${renderPredictionMetric("座位容量", current.seat_capacity)}
-        ${renderPredictionMetric("已占座位", current.occupied_seats)}
-        ${renderPredictionMetric("闲置座位", current.idle_seats)}
-        ${renderPredictionMetric("占用率", percentText(current.occupancy_rate), "emphasis")}
-        ${renderPredictionMetric("WiFi 人数估计", current.wifi_people_count)}
-        ${renderPredictionMetric("消费笔数", current.transaction_count)}
-        ${renderPredictionMetric("视频座位占用等级", current.video_seat_occupancy_level)}
-        ${renderPredictionMetric("当前空间模式", modeLabel(current.flexible_space_mode), "wide")}
-      </div>
-    </section>
-    <section class="prediction-panel forecast">
-      <div class="prediction-panel-head">
-        <span>${escapeHtml(payload.horizon_minutes || 30)} 分钟预测</span>
-        <strong>${escapeHtml(pressureLabel(forecast.predicted_seat_pressure))}压力</strong>
-      </div>
-      <div class="prediction-metric-grid">
-        ${renderPredictionMetric("预测占用率", percentText(forecast.predicted_occupancy_rate), "emphasis")}
-        ${renderPredictionMetric("预测闲置座位", forecast.predicted_idle_seats)}
-        ${renderPredictionMetric("座位压力", pressureLabel(forecast.predicted_seat_pressure))}
-        ${renderPredictionMetric("建议空间模式", modeLabel(forecast.predicted_flexible_space_mode), "wide")}
-        ${renderPredictionMetric("建议切换时间", `${forecast.recommended_switch_in_minutes ?? 0} 分钟`)}
-        ${renderPredictionMetric("预计清场/消散", `${forecast.estimated_clearance_minutes ?? "-"} 分钟`)}
-        ${renderPredictionMetric("置信度", percentText(forecast.confidence))}
-      </div>
-    </section>
-    <section class="prediction-panel chart">
-      <div class="prediction-panel-head">
-        <span>趋势图</span>
-        <strong>${escapeHtml(trend.seat_pressure_direction || "stable")}</strong>
-      </div>
-      ${renderPredictionTrend(payload.recent_series || [])}
-    </section>
-    <section class="prediction-panel actions">
-      <div class="prediction-panel-head">
-        <span>建议动作</span>
-        <strong>${escapeHtml(modeLabel(forecast.predicted_flexible_space_mode))}</strong>
-      </div>
-      <div class="recommendation-list">
-        ${recommendations.map((item) => `
-          <article class="${escapeHtml(item.level || "info")}">
-            <span>${escapeHtml(item.target || "log")}</span>
-            <strong>${escapeHtml(item.message || "-")}</strong>
-          </article>
-        `).join("")}
-      </div>
-      <div class="evidence-list">
-        ${evidence.map((item) => `<span>${escapeHtml(item)}</span>`).join("")}
-      </div>
-    </section>
-  `;
-}
-
-function renderMonitorDiningPrediction() {
-  const container = $("#monitorDiningPredictionBody");
-  if (!container) return;
-  const payload = state.diningPrediction;
-  if (!payload || payload.ok === false) {
-    container.innerHTML = `<div class="empty compact">等待预测数据</div>`;
-    return;
-  }
-  const forecast = payload.forecast || {};
-  const firstRecommendation = (payload.recommendations || [])[0] || {};
-  container.innerHTML = `
-    ${renderMetric("seat_pressure", pressureLabel(forecast.predicted_seat_pressure))}
-    ${renderMetric("space_mode", modeLabel(forecast.predicted_flexible_space_mode))}
-    ${renderMetric("idle_seats", forecast.predicted_idle_seats ?? "-")}
-    ${renderMetric("switch_in", `${forecast.recommended_switch_in_minutes ?? 0} min`)}
-    ${renderMetric("recommendation", firstRecommendation.message || "-", "wide")}
+    <article class="dx-showcase-dining-time">
+      <span>食堂共享区 · 建议切换时间</span>
+      <strong>${escapeHtml(switchText)}</strong>
+      <small>${escapeHtml(durationText)}</small>
+    </article>
+    <article class="dx-showcase-dining-action">
+      <span>建议动作</span>
+      <p>${escapeHtml(actionText)}</p>
+      <small>推荐策略</small>
+    </article>
   `;
 }
 
@@ -1820,83 +1818,353 @@ function diningPredictionCommands(payload = state.diningPrediction) {
   });
 }
 
-function renderDiningMonitorView() {
-  const container = $("#diningMonitorBody");
-  if (!container) return;
-  const payload = state.diningPrediction;
-  if (!payload || payload.ok === false) {
-    container.innerHTML = `<div class="empty compact wide">等待食堂共享区预测数据</div>`;
-    return;
-  }
-  const current = payload.current_state || {};
-  const forecast = payload.forecast || {};
-  const trend = payload.trend || {};
-  const recommendations = payload.recommendations || [];
-  const commands = diningPredictionCommands(payload);
-  const ackedCount = commands.filter((command) => command.latest_device_ack).length;
-  const statusNode = $("#diningDispatchStatus");
-  if (statusNode) {
-    statusNode.textContent = commands.length ? `已下发 ${commands.length} / ACK ${ackedCount}` : "尚未下发";
-  }
-  container.innerHTML = `
-    <section class="dining-state-grid">
-      ${renderPredictionMetric("当前占用率", percentText(current.occupancy_rate), "emphasis")}
-      ${renderPredictionMetric("当前闲置座位", current.idle_seats)}
-      ${renderPredictionMetric("WiFi 人数", current.wifi_people_count)}
-      ${renderPredictionMetric("当前模式", modeLabel(current.flexible_space_mode), "wide")}
-      ${renderPredictionMetric("30分钟压力", pressureLabel(forecast.predicted_seat_pressure), "emphasis")}
-      ${renderPredictionMetric("预测闲置座位", forecast.predicted_idle_seats)}
-      ${renderPredictionMetric("建议模式", modeLabel(forecast.predicted_flexible_space_mode), "wide")}
-      ${renderPredictionMetric("建议切换", `${forecast.recommended_switch_in_minutes ?? 0} 分钟`)}
-      ${renderPredictionMetric("generated_at", timeOnly(payload.generated_at) || "-", "wide")}
-      ${renderPredictionMetric("prediction_id", payload.prediction_id || "-", "wide")}
-    </section>
-    <section class="dining-monitor-split">
-      <div class="prediction-panel chart">
-        <div class="prediction-panel-head">
-          <span>趋势</span>
-          <strong>${escapeHtml(trend.seat_pressure_direction || "stable")}</strong>
+function sceneNameFor(spaceId) {
+  if (spaceId === DINING_CAMPUS_SPACE_ID) return "食堂共享区";
+  if (spaceId === GATE_CAMPUS_SPACE_ID) return "校门口候车点";
+  return spaceId || "-";
+}
+
+function shortSignature(value) {
+  const text = String(value || "-");
+  return text.length > 18 ? `${text.slice(0, 8)}...${text.slice(-6)}` : text;
+}
+
+function renderSceneTabs() {
+  const node = $("#dxSceneTabs");
+  if (!node) return;
+  const selected = state.selectedMonitorSpaceId || GATE_CAMPUS_SPACE_ID;
+  const tabs = [
+    [GATE_CAMPUS_SPACE_ID, "校门口候车点 · 实时感知", false],
+    [DINING_CAMPUS_SPACE_ID, "食堂共享区 · 预测运营", false],
+    ["shuttle_bus_stop", "校园巴士站 · 接入中", true],
+    ["library_plaza", "图书馆前广场 · 接入中", true],
+    ["dorm_road_crossing", "宿舍区路口 · 接入中", true],
+  ];
+  node.innerHTML = tabs.map(([spaceId, label, disabled]) => `
+    <button type="button" data-space-id="${escapeHtml(spaceId)}" class="${selected === spaceId ? "active" : ""}" ${disabled ? "disabled" : ""}>${escapeHtml(label)}</button>
+  `).join("");
+}
+
+function renderPanelMetric(label, value, className = "") {
+  return `
+    <article class="dx-panel-metric ${escapeHtml(className)}">
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value ?? "-")}</strong>
+    </article>
+  `;
+}
+
+function latestRawRef(worldState) {
+  return last(worldState?.terminal_refs || []) || last(worldState?.raw_refs || []) || {};
+}
+
+function gateRiskAdvice(worldState) {
+  const risk = worldState?.risk_phase || worldState?.safety?.risk_level || "low";
+  if (risk === "high") return "风险等级：高，建议优先执行人流疏导与信息引导。";
+  if (risk === "medium") return "风险等级：中，建议关注人车混行与队列外溢。";
+  return "风险等级：低，保持观察并等待状态变化触发。";
+}
+
+function renderGatePrimaryPanel() {
+  const node = $("#monitorPrimaryPanel");
+  if (!node) return;
+  const worldState = latestWorldState();
+  const runtimeHints = worldState?.runtime_hints || {};
+  const rawRef = latestRawRef(worldState);
+  const risk = worldState?.risk_phase || worldState?.safety?.risk_level || "low";
+  const frameProgress = runtimeHints.frame_index && runtimeHints.frame_count ? `${runtimeHints.frame_index}/${runtimeHints.frame_count}` : "-";
+  const videoTimestamp = runtimeHints.video_timestamp_ms == null ? "-" : `${runtimeHints.video_timestamp_ms} ms`;
+  node.innerHTML = `
+    <section class="dx-panel-card dx-primary-scene-card">
+      <header class="dx-split-title">
+        <div>
+          <p>Current Scene State</p>
+          <h2>当前场景主状态</h2>
+          <div class="scene-name">校门口候车点</div>
         </div>
-        ${renderPredictionTrend(payload.recent_series || [])}
+        <span class="mini-badge">${escapeHtml(timeOnly(worldState?.updated_at) || "waiting")}</span>
+      </header>
+      <div id="framePreview" class="frame-preview ${worldState ? "" : "no-image"}">
+        <img id="framePreviewImage" alt="latest micro-scene frame preview">
+        <span id="framePreviewFallback">暂无最新画面</span>
       </div>
-      <div class="prediction-panel actions">
-        <div class="prediction-panel-head">
-          <span>行动建议</span>
-          <strong>${commands.length ? "已进入 DeviceCommand" : "待生成"}</strong>
+      <div class="dx-video-meta">
+        ${renderPanelMetric("frame", frameProgress)}
+        ${renderPanelMetric("timestamp", videoTimestamp)}
+        ${renderPanelMetric("source", sourceLabelFor(rawRef.source_type))}
+      </div>
+      <div class="video-control-panel compact">
+        <label class="video-path-field"><span>视频路径</span><input id="videoPathInput" type="text" value="tools/micro_scene_sensor/input_videos/demo.mp4"></label>
+        <label><span>间隔</span><input id="videoIntervalInput" type="number" min="1" step="1" value="7"></label>
+        <label><span>帧数</span><input id="videoMaxFramesInput" type="number" min="1" step="1" value="3"></label>
+        <label><span>Agent</span><select id="videoAgentModeSelect"><option value="state_change" selected>state_change</option><option value="observe_only">observe_only</option><option value="trigger">trigger</option><option value="every_n">every_n</option><option value="always">always</option></select></label>
+        <label><span>天气</span><select id="weatherConditionSelect"><option value="clear" selected>晴</option><option value="rain">雨</option><option value="snow">雪</option></select></label>
+        <label><span>温度</span><input id="temperatureInput" type="number" step="0.5" value="29"></label>
+        <label><span>湿度</span><input id="humidityInput" type="number" min="0" max="100" step="1" value="78"></label>
+        <label><span>WiFi</span><input id="wifiPeopleInput" type="number" min="0" step="1" value="42"></label>
+        <label class="video-toggle-field"><span>多源</span><input id="demoMultimodalInput" type="checkbox"></label>
+        <div class="video-control-actions">
+          <button id="startVideoSessionButton" type="button" class="primary">开始采集</button>
+          <button id="stopVideoSessionButton" type="button">停止采集</button>
+          <button id="refreshVideoSessionButton" type="button">刷新状态</button>
         </div>
-        <div class="recommendation-list">
-          ${recommendations.map((item) => `
-            <article class="${escapeHtml(item.level || "info")}">
-              <span>${escapeHtml(item.target || "log")}</span>
-              <strong>${escapeHtml(item.message || "-")}</strong>
-            </article>
-          `).join("")}
+        <div id="videoSessionStatus" class="video-session-status">waiting</div>
+      </div>
+      <article class="dx-risk-card ${escapeHtml(riskClass(risk))}">
+        <span>risk_phase</span>
+        <strong>${escapeHtml(String(risk).toUpperCase())}</strong>
+        <p>${escapeHtml(gateRiskAdvice(worldState))}</p>
+      </article>
+    </section>
+  `;
+  updateFramePreview(worldState);
+  renderVideoSessionStatus();
+}
+
+function renderGateSemanticAgentPanel() {
+  const node = $("#monitorCenterPanel");
+  if (!node) return;
+  const worldState = latestWorldState();
+  const signals = worldState?.signals || {};
+  const runtimeHints = worldState?.runtime_hints || {};
+  const video = signals.video || {};
+  const weather = signals.weather || {};
+  const environment = signals.environment || {};
+  const occupancy = signals.occupancy || {};
+  const fusion = signals.fusion || {};
+  const turn = latestTurn();
+  const frameIndex = runtimeHints.frame_index || 1;
+  node.innerHTML = `
+    <section class="dx-panel-card">
+      <header class="dx-split-title">
+        <div>
+          <p>Scene Semantics & Agent</p>
+          <h2>场景语义与 Agent</h2>
         </div>
+      </header>
+      <div class="dx-world-state-grid">
+        ${renderPanelMetric("risk_phase", worldState?.risk_phase || worldState?.safety?.risk_level || "-")}
+        ${renderPanelMetric("state_changed", worldState ? String(Boolean(worldState.state_changed)) : "-")}
+        ${renderPanelMetric("stage_transition", worldState?.scene_stage_transition || "-")}
+        ${renderPanelMetric("state_signature", shortSignature(worldState?.state_signature), "wide")}
+      </div>
+    </section>
+    <section class="dx-panel-card">
+      <header class="dx-compact-head"><h3>多源语义融合</h3><span>${worldState ? "fusion view" : "waiting"}</span></header>
+      <div class="dx-fusion-list">
+        ${renderPanelMetric("video", `行人 ${video.pedestrian_level || signals.pedestrian_level || "-"} / 车辆 ${video.vehicle_level || signals.vehicle_level || "-"} / 队列 ${video.queue_pressure || signals.queue_pressure || "-"}`, "wide")}
+        ${renderPanelMetric("weather", weather.condition || "-")}
+        ${renderPanelMetric("environment", `${environment.temperature_c ?? "-"} C / ${environment.humidity_pct ?? "-"}%`)}
+        ${renderPanelMetric("occupancy", `WiFi ${occupancy.wifi_people_count ?? "-"}`)}
+        ${renderPanelMetric("fusion", `${(fusion.risk_modifiers || []).join(", ") || "-"} / ${fusion.action_intensity || "-"}`, "wide")}
+      </div>
+    </section>
+    <section class="dx-panel-card">
+      <header class="dx-compact-head"><h3>Agent Trace / state_change</h3><span>${escapeHtml(turn?.planner_decision?.provider?.llm_status || "trace")}</span></header>
+      <div class="dx-agent-timeline">
+        <article class="${frameIndex === 1 ? "active" : ""}"><strong>frame 1</strong><span>触发 Agent</span><em>state_change baseline</em></article>
+        <article class="${worldState?.state_changed === false ? "active skipped" : ""}"><strong>frame 2</strong><span>no_state_change</span><em>跳过 LLM</em></article>
+        <article class="${worldState?.scene_stage_transition && worldState.scene_stage_transition !== "unchanged" ? "active" : ""}"><strong>frame 3</strong><span>阶段变化触发</span><em>${escapeHtml(worldState?.scene_stage_transition || "waiting")}</em></article>
       </div>
     </section>
   `;
 }
 
-function renderMonitorSceneViews() {
-  const selected = state.selectedMonitorSpaceId || GATE_CAMPUS_SPACE_ID;
-  const gateView = $("#gateMonitorView");
-  const diningView = $("#diningMonitorView");
-  const showDining = selected === DINING_CAMPUS_SPACE_ID;
-  gateView?.classList.toggle("active", !showDining);
-  diningView?.classList.toggle("active", showDining);
-  renderDiningMonitorView();
-  if (showDining) {
-    const forecast = state.diningPrediction?.forecast || {};
-    const risk = forecast.predicted_seat_pressure || "low";
-    const riskBadge = $("#riskBadge");
-    if (riskBadge) {
-      riskBadge.textContent = `dining ${risk}`;
-      riskBadge.className = `risk-badge ${riskClass(risk)}`;
-    }
+function renderDiningPrimaryPanel() {
+  const node = $("#monitorPrimaryPanel");
+  if (!node) return;
+  const payload = state.diningPrediction;
+  const current = payload?.current_state || {};
+  node.innerHTML = `
+    <section class="dx-panel-card dx-primary-scene-card dining">
+      <header class="dx-split-title">
+        <div>
+          <p>Current Scene State</p>
+          <h2>当前场景主状态</h2>
+          <div class="scene-name">食堂共享区</div>
+        </div>
+        <span class="demo-data-badge">演示数据</span>
+      </header>
+      <div class="dx-dining-state-grid">
+        ${renderPanelMetric("当前空间模式", modeLabel(current.flexible_space_mode), "wide")}
+        ${renderPanelMetric("座位容量", current.seat_capacity)}
+        ${renderPanelMetric("已占座位", current.occupied_seats)}
+        ${renderPanelMetric("闲置座位", current.idle_seats, "green")}
+        ${renderPanelMetric("占用率", percentText(current.occupancy_rate), "green")}
+        ${renderPanelMetric("WiFi 人数估计", current.wifi_people_count)}
+        ${renderPanelMetric("消费笔数", current.transaction_count)}
+        ${renderPanelMetric("视频座位占用等级", current.video_seat_occupancy_level)}
+      </div>
+    </section>
+  `;
+}
+
+function renderDiningPredictionAgentPanel() {
+  const node = $("#monitorCenterPanel");
+  if (!node) return;
+  const payload = state.diningPrediction;
+  if (!payload || payload.ok === false) {
+    node.innerHTML = `<section class="dx-panel-card"><div class="empty compact">等待食堂共享区预测数据</div></section>`;
+    return;
   }
+  const forecast = payload.forecast || {};
+  const trend = payload.trend || {};
+  const recommendations = payload.recommendations || [];
+  const commands = diningPredictionCommands(payload);
+  const ackedCount = commands.filter((command) => command.latest_device_ack).length;
+  node.innerHTML = `
+    <section class="dx-panel-card">
+      <header class="dx-split-title">
+        <div>
+          <p>Prediction Ops & Agent</p>
+          <h2>预测运营与 Agent</h2>
+        </div>
+        <button id="dispatchDiningPredictionButton" type="button" class="primary">生成食堂行动建议</button>
+      </header>
+      <div class="dx-world-state-grid">
+        ${renderPanelMetric("预测占用率", percentText(forecast.predicted_occupancy_rate), "green")}
+        ${renderPanelMetric("预测闲置座位", forecast.predicted_idle_seats)}
+        ${renderPanelMetric("座位压力", pressureLabel(forecast.predicted_seat_pressure))}
+        ${renderPanelMetric("建议空间模式", modeLabel(forecast.predicted_flexible_space_mode), "wide green")}
+        ${renderPanelMetric("建议切换时间", `${forecast.recommended_switch_in_minutes ?? 0} 分钟`)}
+        ${renderPanelMetric("预计清场/消散", `${forecast.estimated_clearance_minutes ?? "-"} 分钟`)}
+        ${renderPanelMetric("置信度", percentText(forecast.confidence))}
+      </div>
+      <div id="diningDispatchStatus" class="dx-dispatch-status">
+        ${commands.length ? `已生成 ${commands.length} 条命令 / ACK ${ackedCount}` : "暂无食堂行动命令"}
+      </div>
+    </section>
+    <section class="dx-panel-card">
+      <header class="dx-compact-head"><h3>趋势图</h3><span>${escapeHtml(trend.seat_pressure_direction || "stable")}</span></header>
+      <div class="dx-monitor-dining-trend">
+        ${renderDiningTrendSvg(
+          trend.occupancy_rate_series?.length ? trend : trendFromRecentSeries(payload.recent_series || []),
+          { variant: "monitor", title: "食堂共享区趋势" },
+        )}
+      </div>
+    </section>
+    <section class="dx-panel-card">
+      <header class="dx-compact-head"><h3>Recommendations</h3><span>${escapeHtml(payload.prediction_id || "-")}</span></header>
+      <div class="recommendation-list">
+        ${recommendations.map((item) => `
+          <article class="${escapeHtml(item.level || "info")}">
+            <span>${escapeHtml(item.target || "log")}</span>
+            <strong>${escapeHtml(item.message || "-")}</strong>
+          </article>
+        `).join("") || `<div class="empty compact">暂无建议</div>`}
+      </div>
+    </section>
+  `;
+}
+
+function commandsForSpace(spaceId) {
+  return virtualCommands().filter((command) => {
+    const params = command.command?.params || {};
+    if (command.space_id === spaceId || params.site_id === spaceId || params.space_id === spaceId) return true;
+    if (spaceId === DINING_CAMPUS_SPACE_ID && command.scenario_id === "dining_space_flex_prediction") return true;
+    if (spaceId === GATE_CAMPUS_SPACE_ID && command.scenario_id === "micro_scene_campus_gate_transit_stop") return true;
+    return false;
+  });
+}
+
+function renderActionCommand(command) {
+  const params = command.command?.params || {};
+  const ack = commandAck(command);
+  const priority = String(params.priority || command.priority || "low").toLowerCase();
+  return `
+    <article class="command-card ${ack ? "acked" : "pending"} priority-${escapeHtml(priority)}">
+      <div class="command-card-head">
+        <strong>${escapeHtml(command.target_id || "-")}</strong>
+        <span>${escapeHtml(priority.toUpperCase())}</span>
+      </div>
+      <p>${escapeHtml(params.message || params.recommendation_message || params.task_id || "")}</p>
+      <dl>
+        <div><dt>command.type</dt><dd>${escapeHtml(commandType(command))}</dd></div>
+        <div><dt>prediction</dt><dd>${escapeHtml(params.prediction_id || "-")}</dd></div>
+        <div><dt>mode</dt><dd>${escapeHtml(modeLabel(params.predicted_flexible_space_mode) || "-")}</dd></div>
+        <div><dt>switch</dt><dd>${escapeHtml(params.recommended_switch_in_minutes == null ? "-" : `${params.recommended_switch_in_minutes} min`)}</dd></div>
+        <div><dt>ACK</dt><dd>${escapeHtml(ack?.status || "pending")}</dd></div>
+      </dl>
+    </article>
+  `;
+}
+
+function renderActionLoopPanel(spaceId) {
+  const node = $("#monitorRightPanel");
+  if (!node) return;
+  const commands = commandsForSpace(spaceId).slice(-8).reverse();
+  const commandIds = new Set(commands.map((command) => command.message_id));
+  const acks = [
+    ...commands.map(commandAck).filter(Boolean),
+    ...(state.ackHistory || []).filter((ack) => ack.space_id === spaceId || commandIds.has(ack.message_id)),
+  ].slice(-8).reverse();
+  const metrics = state.learningScorecard?.metrics || {};
+  const derived = state.learningScorecard?.derived || {};
+  const emptyText = spaceId === DINING_CAMPUS_SPACE_ID
+    ? "暂无食堂行动命令，请点击生成食堂行动建议"
+    : "暂无校门口行动命令，等待状态变化触发 Agent";
+  node.innerHTML = `
+    <section class="dx-panel-card">
+      <header class="dx-split-title">
+        <div>
+          <p>Action Loop</p>
+          <h2>行动闭环</h2>
+          <div class="scene-name">${escapeHtml(sceneNameFor(spaceId))}</div>
+        </div>
+        <button type="button" data-open-virtual-device>打开虚拟设备端</button>
+      </header>
+      <div class="command-list">
+        ${commands.length ? commands.map(renderActionCommand).join("") : `<div class="empty compact">${escapeHtml(emptyText)}</div>`}
+      </div>
+    </section>
+    <section class="dx-panel-card">
+      <header class="dx-compact-head"><h3>ACK / Feedback Log</h3><span>${acks.length}</span></header>
+      <div class="ack-list">
+        ${acks.length ? acks.map((ack) => `
+          <article class="ack-card">
+            <div class="command-card-head">
+              <strong>${escapeHtml(ack.target_id || "-")}</strong>
+              <span class="${statusClass(ack.status)}">${escapeHtml(ack.status || "-")}</span>
+            </div>
+            <dl>
+              <div><dt>stage</dt><dd>${escapeHtml(ack.stage || "-")}</dd></div>
+              <div><dt>time</dt><dd>${escapeHtml(timeOnly(ack.device_time))}</dd></div>
+            </dl>
+          </article>
+        `).join("") : `<div class="empty compact">等待 ACK / feedback</div>`}
+      </div>
+    </section>
+    <section class="dx-panel-card">
+      <header class="dx-compact-head"><h3>学习评估</h3><span>online</span></header>
+      <div class="dx-learning-mini">
+        ${renderPanelMetric("feedback_received", metrics.feedback_received ?? 0)}
+        ${renderPanelMetric("avg_improvement", `${derived.avg_observed_improvement_minutes ?? 0} min`)}
+        ${renderPanelMetric("actions_taken", metrics.actions_taken ?? 0)}
+      </div>
+    </section>
+  `;
+}
+
+function renderMonitorPage() {
+  renderSceneTabs();
+  const selected = state.selectedMonitorSpaceId || GATE_CAMPUS_SPACE_ID;
+  if (selected === DINING_CAMPUS_SPACE_ID) {
+    renderDiningPrimaryPanel();
+    renderDiningPredictionAgentPanel();
+    renderActionLoopPanel(DINING_CAMPUS_SPACE_ID);
+    return;
+  }
+  renderGatePrimaryPanel();
+  renderGateSemanticAgentPanel();
+  renderActionLoopPanel(GATE_CAMPUS_SPACE_ID);
+}
+
+function renderMonitorSceneViews() {
+  renderMonitorPage();
 }
 
 async function dispatchDiningPrediction() {
+  state.selectedMonitorSpaceId = DINING_CAMPUS_SPACE_ID;
   const button = $("#dispatchDiningPredictionButton");
   const status = $("#diningDispatchStatus");
   button?.setAttribute("disabled", "true");
@@ -1904,7 +2172,7 @@ async function dispatchDiningPrediction() {
   try {
     const result = await fetchJson("/api/dingxiang/prediction/dining-space/dispatch", {
       method: "POST",
-      body: JSON.stringify({ site_id: DINING_CAMPUS_SPACE_ID, horizon_minutes: 30 }),
+      body: JSON.stringify({ site_id: DINING_CAMPUS_SPACE_ID, horizon_minutes: 30, demo_profile: DINING_DEMO_PROFILE }),
     });
     state.diningDispatch = result;
     const count = result.command_count ?? result.commands?.length ?? 0;
@@ -1913,6 +2181,7 @@ async function dispatchDiningPrediction() {
     }
     showToast(result.suppressed_by_same_prediction ? "同一食堂预测已下发，未重复生成" : `食堂行动建议 ${count} 条`);
     await delayedRefresh();
+    renderMonitorPage();
   } catch (error) {
     if (status) status.textContent = "生成失败";
     showToast(`食堂行动建议失败: ${error.message}`);
@@ -1921,176 +2190,8 @@ async function dispatchDiningPrediction() {
   }
 }
 
-function renderWorldState() {
-  const worldState = latestWorldState();
-  if (!worldState) {
-    $("#worldStateTitle").textContent = "等待场景状态";
-    $("#worldStateBody").innerHTML = `<div class="empty compact">等待 demo_campus_gate_stop 语义帧</div>`;
-    $("#sensorFrameBody").innerHTML = `<div class="empty compact">暂无传感器帧</div>`;
-    renderMultimodalFusion(null);
-    updateFramePreview(null);
-    $("#riskBadge").textContent = "risk -";
-    $("#riskBadge").className = "risk-badge risk-low";
-    renderVirtualCommands();
-    renderAckLog();
-    return;
-  }
-  const signals = worldState.signals || {};
-  const safety = worldState.safety || {};
-  const runtimeHints = worldState.runtime_hints || {};
-  const rawRef = last(worldState.terminal_refs || []) || {};
-  const risk = safety.risk_level || "low";
-  $("#worldStateTitle").textContent = worldState.active_scene_id || "observe_only";
-  $("#worldStateConfidence").textContent = `confidence ${worldState.confidence ?? "-"}`;
-  $("#sensorUpdatedAt").textContent = timeOnly(worldState.updated_at) || "updated";
-  updateFramePreview(worldState);
-  $("#riskBadge").textContent = `risk ${risk}`;
-  $("#riskBadge").className = `risk-badge ${riskClass(risk)}`;
-  const demoFrameName = runtimeHints.demo_frame_name || rawRef.demo_frame_name || (String(rawRef.source_type || "").includes("sample") ? "sample" : "latest");
-  const agentMode = runtimeHints.agent_mode || "-";
-  const sourceLabel = sourceLabelFor(rawRef.source_type);
-  const llmStatus = llmStatusForWorldState(worldState);
-  const frameProgress = runtimeHints.frame_index && runtimeHints.frame_count ? `${runtimeHints.frame_index}/${runtimeHints.frame_count}` : "-";
-  const videoTimestamp = runtimeHints.video_timestamp_ms == null ? "-" : `${runtimeHints.video_timestamp_ms} ms`;
-  const skipReason = worldState.state_changed === false && agentMode === "state_change" ? "no_state_change" : runtimeHints.skip_reason || "none";
-  const demoBadge = rawRef.source_type === "calgary_demo_camera_sequence"
-    ? `<div class="sensor-badge-row wide"><span>Calgary 双帧演示</span><strong>${runtimeHints.skip_llm ? "Agent 已跳过，省 API 模式" : "Agent 可触发"}</strong></div>`
-    : "";
-  $("#sensorFrameBody").innerHTML = `
-    ${demoBadge}
-    ${renderMetric("space_id", worldState.space_id || ACTIVE_CAMPUS_SPACE_ID)}
-    ${renderMetric("active_scene_id", worldState.active_scene_id || "-")}
-    ${renderMetric("数据源", sourceLabel)}
-    ${renderMetric("当前帧", demoFrameName)}
-    ${renderMetric("视频名", runtimeHints.video_name || rawRef.video_name || "-")}
-    ${renderMetric("帧进度", frameProgress)}
-    ${renderMetric("视频时间戳", videoTimestamp)}
-    ${renderMetric("Agent 模式", agentMode)}
-    ${renderMetric("LLM 调用状态", llmStatus)}
-    ${renderMetric("最近跳过原因", skipReason)}
-    ${renderMetric("source_type", rawRef.source_type || "-")}
-    ${renderMetric("source_image_path", rawRef.source_image_path || "-", "wide")}
-    ${renderMetric("updated_at", worldState.updated_at || "-", "wide")}
-  `;
-  $("#worldStateBody").innerHTML = `
-    ${renderMetric("pedestrian_level", signals.pedestrian_level || "-")}
-    ${renderMetric("vehicle_level", signals.vehicle_level || "-")}
-    ${renderMetric("bus_presence", String(Boolean(signals.bus_presence)))}
-    ${renderMetric("queue_pressure", signals.queue_pressure || "-")}
-    ${renderMetric("crossing_conflict_risk", signals.crossing_conflict_risk || "-", riskClass(signals.crossing_conflict_risk))}
-    ${renderMetric("risk_level", risk, riskClass(risk))}
-    ${renderMetric("risk_phase", worldState.risk_phase || "-")}
-    ${renderMetric("state_changed", String(Boolean(worldState.state_changed)))}
-    ${renderMetric("stage_transition", worldState.scene_stage_transition || "-")}
-    ${renderMetric("confidence", worldState.confidence ?? "-")}
-    ${renderMetric("skip_llm", runtimeHints.skip_llm === true ? "true" : "false")}
-    ${renderMetric("detected_objects", JSON.stringify(signals.detected_objects || {}), "wide")}
-  `;
-  renderVirtualCommands();
-  renderAckLog();
-  renderMultimodalFusion(worldState);
-}
-
-function renderMultimodalFusion(worldState) {
-  const body = $("#multimodalFusionBody");
-  const badge = $("#fusionStatusBadge");
-  if (!body) return;
-  const signals = worldState?.signals || {};
-  const video = signals.video || {};
-  const weather = signals.weather || {};
-  const environment = signals.environment || {};
-  const occupancy = signals.occupancy || {};
-  const fusion = signals.fusion || {};
-  const hasMultimodal = Boolean(Object.keys(weather).length || Object.keys(environment).length || Object.keys(occupancy).length);
-  if (badge) badge.textContent = hasMultimodal ? "fusion active" : "video only";
-  if (!worldState || !hasMultimodal) {
-    body.innerHTML = `<div class="empty compact wide">当前仅接入视频语义，可扩展天气、温湿度、WiFi 人数、能耗等数据源。</div>`;
-    return;
-  }
-  body.innerHTML = `
-    ${renderMetric("视频语义", `行人 ${video.pedestrian_level || signals.pedestrian_level || "-"} / 车辆 ${video.vehicle_level || signals.vehicle_level || "-"} / 候车 ${video.queue_pressure || signals.queue_pressure || "-"}`, "wide")}
-    ${renderMetric("天气", weather.condition || "-")}
-    ${renderMetric("温度", environment.temperature_c == null ? "-" : `${environment.temperature_c} C`)}
-    ${renderMetric("湿度", environment.humidity_pct == null ? "-" : `${environment.humidity_pct}%`)}
-    ${renderMetric("热舒适", environment.thermal_comfort || "-")}
-    ${renderMetric("WiFi 人数估计", occupancy.wifi_people_count ?? "-")}
-    ${renderMetric("risk_modifiers", (fusion.risk_modifiers || []).join(", ") || "-", "wide")}
-    ${renderMetric("action_intensity", fusion.action_intensity || "-")}
-    ${renderMetric("risk_phase", fusion.risk_phase || worldState.risk_phase || "-")}
-  `;
-}
-
 function latestWorldState() {
   return state.worldStates?.[ACTIVE_CAMPUS_SPACE_ID] || null;
-}
-
-function renderVirtualCommands() {
-  const commands = virtualCommands().slice(-12).reverse();
-  const container = $("#virtualCommandList");
-  if (!container) return;
-  $("#virtualCommandCount").textContent = `${commands.length}`;
-  if (!commands.length) {
-    container.innerHTML = `<div class="empty compact">暂无虚拟 DeviceCommand</div>`;
-    return;
-  }
-  container.innerHTML = commands.map((command) => {
-    const params = command.command?.params || {};
-    const ack = commandAck(command);
-    return `
-      <article class="command-card ${ack ? "acked" : "pending"}">
-        <div class="command-card-head">
-          <strong>${escapeHtml(command.target_id || "-")}</strong>
-          <span>${escapeHtml(commandType(command))}</span>
-        </div>
-        <p>${escapeHtml(params.message || params.task_id || "")}</p>
-        <dl>
-          <div><dt>priority</dt><dd>${escapeHtml(params.priority || "-")}</dd></div>
-          <div><dt>source_frame_id</dt><dd>${escapeHtml(params.source_frame_id || "-")}</dd></div>
-          <div><dt>scenario</dt><dd>${escapeHtml(command.scenario_id || "-")}</dd></div>
-          <div><dt>space</dt><dd>${escapeHtml(command.space_id || params.site_id || "-")}</dd></div>
-          <div><dt>prediction</dt><dd>${escapeHtml(params.prediction_id || "-")}</dd></div>
-          <div><dt>mode</dt><dd>${escapeHtml(modeLabel(params.predicted_flexible_space_mode) || "-")}</dd></div>
-          <div><dt>ACK</dt><dd>${escapeHtml(ack?.status || "pending")}</dd></div>
-        </dl>
-      </article>
-    `;
-  }).join("");
-}
-
-function renderAckLog() {
-  const commandAcks = virtualCommands().map(commandAck).filter(Boolean);
-  const historyAcks = (state.ackHistory || []).filter((ack) => String(ack.target_id || "").startsWith(VIRTUAL_TARGET_PREFIX));
-  const seen = new Set();
-  const acks = [...commandAcks, ...historyAcks]
-    .filter((ack) => {
-      const key = `${ack.message_id || ""}/${ack.stage || ""}/${ack.target_id || ""}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(-12)
-    .reverse();
-  const container = $("#ackLogList");
-  if (!container) return;
-  $("#ackCount").textContent = `${acks.length}`;
-  if (!acks.length) {
-    container.innerHTML = `<div class="empty compact">等待 virtual 设备 ACK</div>`;
-    return;
-  }
-  container.innerHTML = acks.map((ack) => `
-    <article class="ack-card">
-      <div class="command-card-head">
-        <strong>${escapeHtml(ack.target_id || "-")}</strong>
-        <span class="${statusClass(ack.status)}">${escapeHtml(ack.status || "-")}</span>
-      </div>
-      <dl>
-        <div><dt>stage</dt><dd>${escapeHtml(ack.stage || "-")}</dd></div>
-        <div><dt>progress</dt><dd>${escapeHtml(ack.progress ?? "-")}</dd></div>
-        <div><dt>simulated</dt><dd>${escapeHtml(String(Boolean(ack.simulated)))}</dd></div>
-        <div><dt>device_time</dt><dd>${escapeHtml(ack.device_time || "-")}</dd></div>
-      </dl>
-    </article>
-  `).join("");
 }
 
 function stepView(step) {
@@ -2176,6 +2277,7 @@ function bindEvents() {
   };
   $$(".nav-link").forEach((link) => {
     link.addEventListener("click", (event) => {
+      if (!link.dataset.page) return;
       event.preventDefault();
       setPage(link.dataset.page, true);
       refreshAll();
@@ -2211,6 +2313,33 @@ function bindEvents() {
     state.selectedMonitorSpaceId = spaceId === "overview" ? GATE_CAMPUS_SPACE_ID : spaceId;
     renderCampusSites();
     renderMonitorSceneViews();
+  });
+  bind("#dxSceneTabs", "click", (event) => {
+    const button = event.target.closest("[data-space-id]");
+    if (!button || button.disabled) return;
+    state.selectedMonitorSpaceId = button.dataset.spaceId;
+    renderMonitorPage();
+  });
+  bind("#monitorPage", "click", (event) => {
+    if (event.target.closest("#startVideoSessionButton")) {
+      startVideoSession();
+      return;
+    }
+    if (event.target.closest("#stopVideoSessionButton")) {
+      stopVideoSession();
+      return;
+    }
+    if (event.target.closest("#refreshVideoSessionButton")) {
+      refreshVideoSessionStatus();
+      return;
+    }
+    if (event.target.closest("#dispatchDiningPredictionButton")) {
+      dispatchDiningPrediction();
+      return;
+    }
+    if (event.target.closest("[data-open-virtual-device]")) {
+      window.open("/virtual-device", "_blank", "noopener");
+    }
   });
   bind("#dispatchDiningPredictionButton", "click", dispatchDiningPrediction);
   bind("#openVirtualDeviceButton", "click", () => window.open("/virtual-device", "_blank", "noopener"));

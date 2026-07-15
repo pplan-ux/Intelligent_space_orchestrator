@@ -2792,8 +2792,9 @@ def get_dingxiang_learning_scorecard_route():
 def get_dingxiang_dining_space_prediction_route():
     site_id = request.args.get("site_id") or "dining_hall_shared_space"
     horizon_minutes = request.args.get("horizon_minutes", 30, type=int) or 30
+    demo_profile = request.args.get("demo_profile") or None
     try:
-        prediction = predict_dining_space_flex(site_id=site_id, horizon_minutes=horizon_minutes)
+        prediction = predict_dining_space_flex(site_id=site_id, horizon_minutes=horizon_minutes, demo_profile=demo_profile)
     except FileNotFoundError:
         return jsonify({"ok": False, "error": "prediction_demo_data_not_found", "site_id": site_id}), 404
     if str(request.args.get("record_metrics") or "").strip().lower() in {"1", "true", "yes", "on"}:
@@ -2821,7 +2822,9 @@ def _dining_recommendation_command(
 ) -> Dict[str, Any]:
     forecast = prediction.get("forecast") if isinstance(prediction.get("forecast"), Mapping) else {}
     current_state = prediction.get("current_state") if isinstance(prediction.get("current_state"), Mapping) else {}
-    target = str(recommendation.get("target") or "log").lower()
+    action_type = str(recommendation.get("action_type") or "").lower()
+    raw_target = str(recommendation.get("target") or "log").lower()
+    target = "operator" if raw_target == str(prediction.get("site_id") or "").lower() and action_type else raw_target
     level = str(recommendation.get("level") or "info").lower()
     target_mapping = {
         "display": ("virtual_display_board", "virtual_display", "show_message"),
@@ -2833,23 +2836,32 @@ def _dining_recommendation_command(
     }
     target_id, target_type, command_type = target_mapping.get(target, target_mapping["log"])
     message = str(recommendation.get("message") or "食堂共享区预测建议已生成。")
-    priority = "medium" if level in {"action", "attention"} else "low"
+    priority = str(recommendation.get("priority") or ("medium" if level in {"action", "attention"} else "low"))
     params = {
         "message": message,
         "reason": "食堂共享区座位紧张度与空间灵活置换预测",
         "priority": priority,
         "source": "dining_space_prediction_mvp",
         "prediction_id": prediction.get("prediction_id"),
+        "demo_profile": prediction.get("demo_profile"),
         "state_signature": prediction.get("state_signature"),
         "site_id": prediction.get("site_id"),
         "site_name": prediction.get("site_name"),
+        "data_source": prediction.get("data_source"),
         "horizon_minutes": prediction.get("horizon_minutes"),
         "predicted_seat_pressure": forecast.get("predicted_seat_pressure"),
         "predicted_idle_seats": forecast.get("predicted_idle_seats"),
         "predicted_occupancy_rate": forecast.get("predicted_occupancy_rate"),
         "predicted_flexible_space_mode": forecast.get("predicted_flexible_space_mode"),
+        "predicted_flexible_space_mode_label": forecast.get("predicted_flexible_space_mode_label"),
         "recommended_switch_in_minutes": forecast.get("recommended_switch_in_minutes"),
+        "recommended_switch_time": forecast.get("recommended_switch_time"),
+        "estimated_duration_minutes": forecast.get("estimated_duration_minutes"),
+        "confidence": forecast.get("confidence"),
+        "evidence": prediction.get("evidence") or [],
         "current_flexible_space_mode": current_state.get("flexible_space_mode"),
+        "current_space_mode": current_state.get("current_space_mode"),
+        "action_type": action_type,
         "recommendation_target": target,
         "recommendation_level": level,
         "recommendation_index": index,
@@ -2883,8 +2895,9 @@ def dispatch_dingxiang_dining_space_prediction_route():
     data = request.get_json(silent=True) or {}
     site_id = data.get("site_id") or request.args.get("site_id") or "dining_hall_shared_space"
     horizon_minutes = data.get("horizon_minutes") or request.args.get("horizon_minutes", 30, type=int) or 30
+    demo_profile = data.get("demo_profile") or request.args.get("demo_profile") or None
     try:
-        prediction = predict_dining_space_flex(site_id=site_id, horizon_minutes=int(horizon_minutes))
+        prediction = predict_dining_space_flex(site_id=site_id, horizon_minutes=int(horizon_minutes), demo_profile=demo_profile)
     except FileNotFoundError:
         return jsonify({"ok": False, "error": "prediction_demo_data_not_found", "site_id": site_id}), 404
 
